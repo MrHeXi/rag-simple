@@ -208,7 +208,10 @@ public class OllamaService {
 
 #### DocumentMetadata
 ```java
-@Entity
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class DocumentMetadata {
     private String id;
     private String filename;
@@ -223,7 +226,10 @@ public class DocumentMetadata {
 
 #### DocumentChunk
 ```java
-@Entity
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class DocumentChunk {
     private String id;
     private String documentId;
@@ -237,6 +243,10 @@ public class DocumentChunk {
 
 #### VectorRecord
 ```java
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class VectorRecord {
     private String id;
     private String chunkId;
@@ -251,6 +261,10 @@ public class VectorRecord {
 
 #### ChatRequest
 ```java
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class ChatRequest {
     private String question;
     private String sessionId;
@@ -260,6 +274,10 @@ public class ChatRequest {
 
 #### ChatResponse
 ```java
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class ChatResponse {
     private String answer;
     private List<Citation> citations;
@@ -270,6 +288,10 @@ public class ChatResponse {
 
 #### Citation
 ```java
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class Citation {
     private String documentId;
     private String documentName;
@@ -285,6 +307,7 @@ public class Citation {
 
 #### RAGConfiguration
 ```java
+@Data
 @ConfigurationProperties(prefix = "rag")
 public class RAGConfiguration {
     private String embeddingModel = "nomic-embed-text";
@@ -293,6 +316,46 @@ public class RAGConfiguration {
     private int chunkOverlap = 200;
     private int maxRetrievalResults = 5;
     private String vectorDatabase = "redis"; // redis 或 h2-lucene
+}
+```
+
+### MyBatis映射器接口
+
+#### DocumentMetadataMapper
+```java
+@Mapper
+public interface DocumentMetadataMapper {
+    @Insert("INSERT INTO document_metadata (id, filename, content_type, file_size, upload_time, status, checksum, total_chunks) " +
+            "VALUES (#{id}, #{filename}, #{contentType}, #{fileSize}, #{uploadTime}, #{status}, #{checksum}, #{totalChunks})")
+    void insert(DocumentMetadata metadata);
+    
+    @Select("SELECT * FROM document_metadata WHERE id = #{id}")
+    DocumentMetadata findById(String id);
+    
+    @Select("SELECT * FROM document_metadata WHERE checksum = #{checksum}")
+    DocumentMetadata findByChecksum(String checksum);
+    
+    @Update("UPDATE document_metadata SET status = #{status} WHERE id = #{id}")
+    void updateStatus(@Param("id") String id, @Param("status") ProcessingStatus status);
+}
+```
+
+#### DocumentChunkMapper
+```java
+@Mapper
+public interface DocumentChunkMapper {
+    @Insert("INSERT INTO document_chunk (id, document_id, content, chunk_index, start_position, end_position, metadata) " +
+            "VALUES (#{id}, #{documentId}, #{content}, #{chunkIndex}, #{startPosition}, #{endPosition}, #{metadata,typeHandler=JsonTypeHandler})")
+    void insert(DocumentChunk chunk);
+    
+    @Select("SELECT * FROM document_chunk WHERE document_id = #{documentId} ORDER BY chunk_index")
+    List<DocumentChunk> findByDocumentId(String documentId);
+    
+    @Select("SELECT * FROM document_chunk WHERE id = #{id}")
+    DocumentChunk findById(String id);
+    
+    @Delete("DELETE FROM document_chunk WHERE document_id = #{documentId}")
+    void deleteByDocumentId(String documentId);
 }
 ```
 
