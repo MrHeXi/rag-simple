@@ -1,0 +1,73 @@
+RAG 知识库系统
+
+1. 需求文档 (PRD)
+
+1.1 核心功能
+
+文档摄取 (Ingestion)： 支持 PDF 文件的上传与解析。
+
+知识存储 (Indexing)： 自动将文档切片、向量化，并持久化存储在本地向量数据库。
+
+智能问答 (Q&A)： 用户输入问题，系统从文档中检索相关上下文，并调用本地模型（DeepSeek/Llama3）生成回答。
+
+来源溯源 (Citations)： 回答应标注参考了文档的哪些部分。
+
+本地化部署： 全过程不联网，确保数据隐私。
+
+1.2 非功能需求
+
+准确性： 检索出的上下文必须与问题高度相关。
+
+性能： 本地模型推理延迟应控制在可接受范围内（取决于显存/内存）。
+
+工程化： 模块化设计，支持更换不同的 Embedding 模型或 LLM 模型。
+
+2. 技术架构说明书 (Technical Architecture)
+
+2.1 整体架构图
+
+该系统遵循标准的 RAG 架构，分为离线索引链路和在线问答链路。
+
+2.2 技术栈选型
+
+前端页面：vue3
+
+java包管理:maven
+
+组件推荐选型理由基础框架Spring AI，提供生产级的 REST API 支持。LLM 编排LangChain4j目前 Java 生态中 RAG 功能最完善的框架，比 Spring AI 更成熟。本地 LLM 引擎Ollama简单易用的本地大模型管理工具，提供标准 API，也需要直接接入外部付费api。向量数据库Redis (Search) 或 H2 + Lucene本地开发推荐使用 InMemoryEmbeddingStore 或简单持久化的 Redis。文档解析Apache Tika通过 LangChain4j 内置集成，处理 PDF/Word 极其强大。
+
+3. 详细设计 (Detailed Design)
+
+3.1 离线：数据摄取流程 (The Ingestion Pipeline)
+
+这是将 PDF 转化为大模型能“看懂”的向量的过程。
+
+Document Loader： 使用 FileSystemDocumentLoader 加载上传的 PDF。
+
+Document Transformer (Cleaning)： 清除多余的空格、换行符等噪音。
+
+Document Splitter (Chunking)：
+
+策略： DocumentSplitters.recursive(1000, 200)。
+
+解释： 每块 1000 个字符，重叠 200 个字符，防止语义在切割处断裂。
+
+Embedding Model： 调用 Ollama 提供的 Embedding 接口（如 nomic-embed-text 模型）。
+
+Vector Store： 将向量和原始文本块存入向量数据库。
+
+3.2 在线：检索生成流程 (The Retrieval & Generation Pipeline)
+
+这是用户提问时的实时处理流程。
+
+Query Normalization： 对用户提问进行关键词提取或语义重写。
+
+Vector Search： 将问题向量化，去数据库匹配 Top-3 最相似的文本块。
+
+Prompt Templating：
+
+Template: "你是一个专业助手。请基于以下上下文回答问题：\n\n[Context]\n{contents}\n\n[Question]\n{user_query}"
+
+LLM Generation： 将填充后的 Prompt 发送给本地 Ollama 运行的 DeepSeek 模型。
+
+Output Streaming： 通过 Server-Sent Events (SSE) 实现打字机效果。
