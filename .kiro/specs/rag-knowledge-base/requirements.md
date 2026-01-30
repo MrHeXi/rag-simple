@@ -12,7 +12,7 @@ RAG知识库系统是一个完全本地化部署的智能问答系统，支持PD
 - **检索器**: 负责根据用户问题检索相关文档片段的组件
 - **问答引擎**: 负责调用本地LLM生成回答的组件
 - **用户界面**: Vue3前端应用程序
-- **后端服务**: Spring AI + LangChain4j后端应用程序
+- **后端服务**: Spring AI + LangChain4j后端应用程序，maven管理java包
 - **本地模型**: Ollama部署的DeepSeek/Llama3模型
 - **外部模型**: 模型供应商标准api
 - **向量数据库**: Redis Search或H2+Lucene存储系统
