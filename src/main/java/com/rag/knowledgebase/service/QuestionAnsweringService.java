@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,6 +31,7 @@ public class QuestionAnsweringService {
     
     private final OllamaService ollamaService;
     private final RAGConfiguration ragConfiguration;
+    private final CitationService citationService;
     
     // 引用标记的正则表达式模式
     private static final Pattern CITATION_PATTERN = Pattern.compile("\\[文档片段\\s*(\\d+)\\]");
@@ -83,82 +86,86 @@ public class QuestionAnsweringService {
      * @return 引用信息列表
      */
     public List<Citation> extractCitations(String answer, List<RetrievalResult> sources) {
-        List<Citation> citations = new ArrayList<>();
-        
-        if (!StringUtils.hasText(answer) || sources == null || sources.isEmpty()) {
-            log.debug("回答为空或无检索结果，无法提取引用信息");
-            return citations;
+        return citationService.extractCitations(answer, sources);
+    }
+    
+    /**
+     * 生成带引用标注的回答
+     * 
+     * @param question 用户问题
+     * @param context 检索到的相关文档上下文
+     * @param retrievalResults 检索结果（用于引用提取）
+     * @return 包含回答和引用信息的结果
+     */
+    public AnswerWithCitations generateAnswerWithCitations(String question, String context, 
+                                                          List<RetrievalResult> retrievalResults) {
+        if (!StringUtils.hasText(question)) {
+            throw new RAGException(ErrorCode.LLM_UNAVAILABLE, "问题不能为空");
         }
         
-        log.debug("开始提取引用信息，回答长度: {}, 检索结果数量: {}", answer.length(), sources.size());
+        log.debug("开始生成带引用的回答，问题长度: {}, 上下文长度: {}, 检索结果数量: {}", 
+                question.length(), context != null ? context.length() : 0, 
+                retrievalResults != null ? retrievalResults.size() : 0);
         
         try {
-            // 查找回答中的引用标记
-            Matcher matcher = CITATION_PATTERN.matcher(answer);
+            // 构建增强的提示词（包含引用指导）
+            String prompt = buildPromptWithCitationGuidance(question, context);
             
-            while (matcher.find()) {
-                String citationNumberStr = matcher.group(1);
-                int citationNumber = Integer.parseInt(citationNumberStr);
-                
-                // 引用编号从1开始，数组索引从0开始
-                int sourceIndex = citationNumber - 1;
-                
-                if (sourceIndex >= 0 && sourceIndex < sources.size()) {
-                    RetrievalResult source = sources.get(sourceIndex);
-                    
-                    Citation citation = Citation.builder()
-                            .documentId(source.getChunk().getDocumentId())
-                            .documentName(source.getDocumentMetadata() != null ? 
-                                    source.getDocumentMetadata().getFilename() : "未知文档")
-                            .chunkId(source.getChunk().getId())
-                            .content(source.getChunk().getContent())
-                            .startPosition(source.getChunk().getStartPosition())
-                            .endPosition(source.getChunk().getEndPosition())
-                            .relevanceScore(source.getScore())
-                            .citationMark("[文档片段 " + citationNumber + "]")
-                            .isPrimary(sourceIndex < 3) // 前3个结果标记为主要引用
-                            .build();
-                    
-                    citations.add(citation);
-                    
-                    log.trace("提取到引用: 文档片段 {}, 文档: {}", citationNumber, citation.getDocumentName());
-                } else {
-                    log.warn("引用编号 {} 超出检索结果范围 (0-{})", citationNumber, sources.size() - 1);
-                }
+            // 生成回答
+            StringBuilder answerBuilder = new StringBuilder();
+            ollamaService.generateCompletion(prompt, ragConfiguration.getLlmModel())
+                    .doOnNext(answerBuilder::append)
+                    .blockLast(); // 等待完整回答
+            
+            String answer = answerBuilder.toString();
+            
+            // 提取引用信息
+            List<Citation> citations = Collections.emptyList();
+            if (retrievalResults != null && !retrievalResults.isEmpty()) {
+                citations = extractCitations(answer, retrievalResults);
             }
             
-            // 如果回答中没有明确的引用标记，但有检索结果，则将所有检索结果作为潜在引用
-            if (citations.isEmpty() && !sources.isEmpty()) {
-                log.debug("回答中未找到明确引用标记，将检索结果作为潜在引用");
-                
-                for (int i = 0; i < Math.min(sources.size(), 3); i++) { // 最多3个潜在引用
-                    RetrievalResult source = sources.get(i);
-                    
-                    Citation citation = Citation.builder()
-                            .documentId(source.getChunk().getDocumentId())
-                            .documentName(source.getDocumentMetadata() != null ? 
-                                    source.getDocumentMetadata().getFilename() : "未知文档")
-                            .chunkId(source.getChunk().getId())
-                            .content(source.getChunk().getContent())
-                            .startPosition(source.getChunk().getStartPosition())
-                            .endPosition(source.getChunk().getEndPosition())
-                            .relevanceScore(source.getScore())
-                            .citationMark("(参考文档 " + (i + 1) + ")")
-                            .isPrimary(i == 0) // 第一个结果标记为主要引用
-                            .build();
-                    
-                    citations.add(citation);
-                }
-            }
+            // 验证引用完整性
+            CitationService.CitationValidationResult validation = 
+                    citationService.validateCitations(citations);
             
-            log.info("成功提取 {} 个引用信息", citations.size());
+            return AnswerWithCitations.builder()
+                    .answer(answer)
+                    .citations(citations)
+                    .citationValidation(validation)
+                    .retrievalResultsCount(retrievalResults != null ? retrievalResults.size() : 0)
+                    .hasExplicitCitations(!citations.isEmpty() && 
+                            citations.stream().anyMatch(c -> c.getAnswerStartPosition() != null))
+                    .build();
             
         } catch (Exception e) {
-            log.error("提取引用信息时发生异常", e);
-            // 不抛出异常，返回空列表，因为引用提取失败不应该影响回答生成
+            log.error("生成带引用的回答时发生异常", e);
+            throw new RAGException(ErrorCode.LLM_UNAVAILABLE, 
+                    String.format("回答生成失败: %s", e.getMessage()));
+        }
+    }
+    
+    /**
+     * 格式化回答和引用信息
+     * 
+     * @param answerWithCitations 包含回答和引用的结果
+     * @param format 格式类型（text, html, markdown）
+     * @return 格式化的完整回答
+     */
+    public String formatAnswerWithCitations(AnswerWithCitations answerWithCitations, String format) {
+        if (answerWithCitations == null || !StringUtils.hasText(answerWithCitations.getAnswer())) {
+            return "";
         }
         
-        return citations;
+        StringBuilder formatted = new StringBuilder();
+        formatted.append(answerWithCitations.getAnswer());
+        
+        if (answerWithCitations.getCitations() != null && !answerWithCitations.getCitations().isEmpty()) {
+            formatted.append("\n\n");
+            formatted.append(citationService.formatCitations(answerWithCitations.getCitations(), format));
+        }
+        
+        return formatted.toString();
     }
     
     /**
@@ -198,6 +205,55 @@ public class QuestionAnsweringService {
         
         // 回答开始提示
         promptBuilder.append("请基于上述文档内容回答用户问题：\n");
+        
+        return promptBuilder.toString();
+    }
+    
+    /**
+     * 构建包含引用指导的LLM提示词
+     * 
+     * @param question 用户问题
+     * @param context 检索到的文档上下文
+     * @return 构建好的提示词
+     */
+    private String buildPromptWithCitationGuidance(String question, String context) {
+        StringBuilder promptBuilder = new StringBuilder();
+        
+        // 系统角色定义
+        promptBuilder.append("你是一个专业的知识问答助手。请根据提供的文档内容回答用户的问题，并严格标注引用来源。\n\n");
+        
+        // 引用标注要求
+        promptBuilder.append("引用标注要求：\n");
+        promptBuilder.append("1. 当引用文档内容时，必须使用 [文档片段 X] 的格式标注来源，其中X是文档片段的编号\n");
+        promptBuilder.append("2. 每个引用的文档片段都有明确的编号，请准确使用对应的编号\n");
+        promptBuilder.append("3. 如果引用多个文档片段，请分别标注，如 [文档片段 1] 和 [文档片段 2]\n");
+        promptBuilder.append("4. 引用标记应该紧跟在相关内容之后\n");
+        promptBuilder.append("5. 即使是间接引用或总结，也要标注来源\n\n");
+        
+        // 回答质量要求
+        promptBuilder.append("回答质量要求：\n");
+        promptBuilder.append("1. 仅基于提供的文档内容进行回答，不要添加文档中没有的信息\n");
+        promptBuilder.append("2. 如果文档中没有相关信息，请明确说明无法找到相关内容\n");
+        promptBuilder.append("3. 回答要准确、简洁、有条理\n");
+        promptBuilder.append("4. 优先使用相关性更高的文档片段内容\n");
+        promptBuilder.append("5. 确保每个关键信息都有对应的引用标注\n\n");
+        
+        // 提供文档上下文
+        if (StringUtils.hasText(context)) {
+            promptBuilder.append("相关文档内容：\n");
+            promptBuilder.append(context);
+            promptBuilder.append("\n");
+        } else {
+            promptBuilder.append("注意：未找到相关文档内容，请告知用户无法找到相关信息。\n\n");
+        }
+        
+        // 用户问题
+        promptBuilder.append("用户问题：");
+        promptBuilder.append(question);
+        promptBuilder.append("\n\n");
+        
+        // 回答开始提示
+        promptBuilder.append("请基于上述文档内容回答用户问题，并严格按照要求标注引用来源：\n");
         
         return promptBuilder.toString();
     }
@@ -288,6 +344,207 @@ public class QuestionAnsweringService {
     }
     
     /**
+     * 生成带完整引用处理的回答
+     * 
+     * @param question 用户问题
+     * @param context 检索到的相关文档上下文
+     * @param retrievalResults 检索结果（用于引用提取）
+     * @return 包含回答和完整引用处理的结果
+     */
+    public AnswerWithCitationHandling generateAnswerWithCitationHandling(String question, String context, 
+                                                                        List<RetrievalResult> retrievalResults) {
+        if (!StringUtils.hasText(question)) {
+            throw new RAGException(ErrorCode.LLM_UNAVAILABLE, "问题不能为空");
+        }
+        
+        log.debug("开始生成带完整引用处理的回答，问题长度: {}, 上下文长度: {}, 检索结果数量: {}", 
+                question.length(), context != null ? context.length() : 0, 
+                retrievalResults != null ? retrievalResults.size() : 0);
+        
+        long startTime = System.currentTimeMillis();
+        
+        try {
+            // 构建增强的提示词（包含引用指导）
+            String prompt = buildPromptWithCitationGuidance(question, context);
+            
+            // 生成回答
+            StringBuilder answerBuilder = new StringBuilder();
+            ollamaService.generateCompletion(prompt, ragConfiguration.getLlmModel())
+                    .doOnNext(answerBuilder::append)
+                    .blockLast(); // 等待完整回答
+            
+            String answer = answerBuilder.toString();
+            
+            // 处理缺失引用信息的情况
+            CitationService.AnswerWithCitationHandling citationHandling = 
+                    citationService.handleMissingCitations(answer, retrievalResults != null ? retrievalResults : Collections.emptyList());
+            
+            // 进行详细的引用验证
+            CitationService.DetailedCitationValidation detailedValidation = 
+                    citationService.validateCitationIntegrity(answer, citationHandling.getCitations(), retrievalResults);
+            
+            long processingTime = System.currentTimeMillis() - startTime;
+            
+            return AnswerWithCitationHandling.builder()
+                    .originalAnswer(answer)
+                    .processedAnswer(citationHandling.getProcessedAnswer())
+                    .citations(citationHandling.getCitations())
+                    .hasUntraceableContent(citationHandling.isHasUntraceableContent())
+                    .untraceableSegments(citationHandling.getUntraceableSegments())
+                    .citationCoverage(citationHandling.getCitationCoverage())
+                    .coverageAnalysis(citationHandling.getCoverageAnalysis())
+                    .detailedValidation(detailedValidation)
+                    .retrievalResultsCount(retrievalResults != null ? retrievalResults.size() : 0)
+                    .generatedAt(LocalDateTime.now())
+                    .processingTimeMs(processingTime)
+                    .build();
+            
+        } catch (Exception e) {
+            log.error("生成带完整引用处理的回答时发生异常", e);
+            throw new RAGException(ErrorCode.LLM_UNAVAILABLE, 
+                    String.format("回答生成失败: %s", e.getMessage()));
+        }
+    }
+    
+    /**
+     * 验证和修复引用信息
+     * 
+     * @param answer 原始回答
+     * @param retrievalResults 检索结果
+     * @return 修复后的引用处理结果
+     */
+    public CitationRepairResult repairCitationIssues(String answer, List<RetrievalResult> retrievalResults) {
+        if (!StringUtils.hasText(answer)) {
+            return CitationRepairResult.builder()
+                    .success(false)
+                    .errorMessage("回答内容为空")
+                    .build();
+        }
+        
+        try {
+            // 1. 分析当前引用状态
+            List<Citation> originalCitations = citationService.extractCitations(answer, retrievalResults);
+            CitationService.DetailedCitationValidation originalValidation = 
+                    citationService.validateCitationIntegrity(answer, originalCitations, retrievalResults);
+            
+            // 2. 处理缺失引用
+            CitationService.AnswerWithCitationHandling handlingResult = 
+                    citationService.handleMissingCitations(answer, retrievalResults);
+            
+            // 3. 计算修复效果
+            CitationService.DetailedCitationValidation repairedValidation = 
+                    citationService.validateCitationIntegrity(
+                            handlingResult.getProcessedAnswer(), 
+                            handlingResult.getCitations(), 
+                            retrievalResults);
+            
+            List<String> repairActions = new ArrayList<>();
+            
+            if (handlingResult.isHasUntraceableContent()) {
+                repairActions.add("标注了 " + handlingResult.getUntraceableSegments().size() + " 个无法溯源的内容段");
+            }
+            
+            if (handlingResult.getCitations().size() > originalCitations.size()) {
+                repairActions.add("添加了 " + (handlingResult.getCitations().size() - originalCitations.size()) + " 个占位符引用");
+            }
+            
+            if (repairedValidation.getQualityScore() > originalValidation.getQualityScore()) {
+                repairActions.add("提升了引用质量评分从 " + 
+                        String.format("%.2f", originalValidation.getQualityScore()) + " 到 " + 
+                        String.format("%.2f", repairedValidation.getQualityScore()));
+            }
+            
+            return CitationRepairResult.builder()
+                    .success(true)
+                    .originalAnswer(answer)
+                    .repairedAnswer(handlingResult.getProcessedAnswer())
+                    .originalCitations(originalCitations)
+                    .repairedCitations(handlingResult.getCitations())
+                    .originalValidation(originalValidation)
+                    .repairedValidation(repairedValidation)
+                    .repairActions(repairActions)
+                    .improvementScore(repairedValidation.getQualityScore() - originalValidation.getQualityScore())
+                    .build();
+            
+        } catch (Exception e) {
+            log.error("修复引用信息时发生异常", e);
+            return CitationRepairResult.builder()
+                    .success(false)
+                    .errorMessage("修复过程中发生异常: " + e.getMessage())
+                    .build();
+        }
+    }
+    
+    /**
+     * 格式化带引用处理的完整回答
+     * 
+     * @param result 引用处理结果
+     * @param format 格式类型（text, html, markdown）
+     * @param includeMetadata 是否包含元数据信息
+     * @return 格式化的完整回答
+     */
+    public String formatAnswerWithCitationHandling(AnswerWithCitationHandling result, String format, boolean includeMetadata) {
+        if (result == null || !StringUtils.hasText(result.getProcessedAnswer())) {
+            return "";
+        }
+        
+        StringBuilder formatted = new StringBuilder();
+        
+        // 主要回答内容
+        formatted.append(result.getProcessedAnswer());
+        
+        // 引用信息
+        if (result.getCitations() != null && !result.getCitations().isEmpty()) {
+            formatted.append("\n\n");
+            formatted.append(citationService.formatCitations(result.getCitations(), format));
+        }
+        
+        // 元数据信息（如果需要）
+        if (includeMetadata) {
+            formatted.append("\n\n");
+            
+            switch (format.toLowerCase()) {
+                case "html":
+                    formatted.append("<div class=\"citation-metadata\">");
+                    formatted.append("<h5>引用质量信息</h5>");
+                    formatted.append("<p>引用覆盖率: ").append(String.format("%.1f%%", result.getCitationCoverage() * 100)).append("</p>");
+                    if (result.isHasUntraceableContent()) {
+                        formatted.append("<p class=\"warning\">包含 ").append(result.getUntraceableSegments().size()).append(" 个无法溯源的内容段</p>");
+                    }
+                    if (result.getDetailedValidation() != null) {
+                        formatted.append("<p>质量评分: ").append(String.format("%.2f", result.getDetailedValidation().getQualityScore())).append("</p>");
+                    }
+                    formatted.append("</div>");
+                    break;
+                    
+                case "markdown":
+                    formatted.append("### 引用质量信息\n\n");
+                    formatted.append("- 引用覆盖率: ").append(String.format("%.1f%%", result.getCitationCoverage() * 100)).append("\n");
+                    if (result.isHasUntraceableContent()) {
+                        formatted.append("- ⚠️ 包含 ").append(result.getUntraceableSegments().size()).append(" 个无法溯源的内容段\n");
+                    }
+                    if (result.getDetailedValidation() != null) {
+                        formatted.append("- 质量评分: ").append(String.format("%.2f", result.getDetailedValidation().getQualityScore())).append("\n");
+                    }
+                    break;
+                    
+                default: // text
+                    formatted.append("--- 引用质量信息 ---\n");
+                    formatted.append("引用覆盖率: ").append(String.format("%.1f%%", result.getCitationCoverage() * 100)).append("\n");
+                    if (result.isHasUntraceableContent()) {
+                        formatted.append("警告: 包含 ").append(result.getUntraceableSegments().size()).append(" 个无法溯源的内容段\n");
+                    }
+                    if (result.getDetailedValidation() != null) {
+                        formatted.append("质量评分: ").append(String.format("%.2f", result.getDetailedValidation().getQualityScore())).append("\n");
+                    }
+                    break;
+            }
+        }
+        
+        return formatted.toString();
+    }
+    
+    /**
      * 回答质量评估结果
      */
     @lombok.Data
@@ -300,5 +557,63 @@ public class QuestionAnsweringService {
         private String reason;
         private boolean hasReferences;
         private int answerLength;
+    }
+    
+    /**
+     * 包含回答和引用信息的结果
+     */
+    @lombok.Data
+    @lombok.Builder
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class AnswerWithCitations {
+        private String answer;
+        private List<Citation> citations;
+        private CitationService.CitationValidationResult citationValidation;
+        private int retrievalResultsCount;
+        private boolean hasExplicitCitations;
+        private LocalDateTime generatedAt;
+        private long processingTimeMs;
+    }
+    
+    /**
+     * 带完整引用处理的回答结果
+     */
+    @lombok.Data
+    @lombok.Builder
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class AnswerWithCitationHandling {
+        private String originalAnswer;
+        private String processedAnswer;
+        private List<Citation> citations;
+        private boolean hasUntraceableContent;
+        private List<String> untraceableSegments;
+        private float citationCoverage;
+        private CitationService.CitationCoverageAnalysis coverageAnalysis;
+        private CitationService.DetailedCitationValidation detailedValidation;
+        private int retrievalResultsCount;
+        private LocalDateTime generatedAt;
+        private long processingTimeMs;
+    }
+    
+    /**
+     * 引用修复结果
+     */
+    @lombok.Data
+    @lombok.Builder
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class CitationRepairResult {
+        private boolean success;
+        private String errorMessage;
+        private String originalAnswer;
+        private String repairedAnswer;
+        private List<Citation> originalCitations;
+        private List<Citation> repairedCitations;
+        private CitationService.DetailedCitationValidation originalValidation;
+        private CitationService.DetailedCitationValidation repairedValidation;
+        private List<String> repairActions;
+        private float improvementScore;
     }
 }
