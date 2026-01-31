@@ -3,6 +3,7 @@ package com.rag.knowledgebase.service;
 import com.rag.knowledgebase.config.RAGConfiguration;
 import com.rag.knowledgebase.model.DocumentChunk;
 import com.rag.knowledgebase.model.VectorRecord;
+import com.rag.knowledgebase.model.enums.ProcessingStatus;
 import com.rag.knowledgebase.service.vector.VectorStore;
 import com.rag.knowledgebase.service.vector.VectorStoreException;
 import com.rag.knowledgebase.service.vector.VectorStoreFactory;
@@ -11,13 +12,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
  * 向量化服务
  * 
  * 负责将文档片段转换为向量并存储到向量数据库中。
- * 整合文档切片、向量生成和存储流程，支持批量处理。
+ * 整合文档切片、向量生成和存储流程，支持批量处理和状态管理。
  */
 @Slf4j
 @Service
@@ -26,6 +29,60 @@ public class VectorizationService {
     private final OllamaService ollamaService;
     private final VectorStoreFactory vectorStoreFactory;
     private final RAGConfiguration ragConfiguration;
+    
+    // 向量化任务状态管理
+    private final Map<String, VectorizationTaskStatus> taskStatusMap = new ConcurrentHashMap<>();
+    private final AtomicInteger taskCounter = new AtomicInteger(0);
+    
+    /**
+     * 向量化任务状态
+     */
+    public static class VectorizationTaskStatus {
+        private final String taskId;
+        private final String documentId;
+        private final int totalChunks;
+        private final AtomicInteger processedChunks = new AtomicInteger(0);
+        private final AtomicInteger successfulChunks = new AtomicInteger(0);
+        private final AtomicInteger failedChunks = new AtomicInteger(0);
+        private ProcessingStatus status = ProcessingStatus.UPLOADED;
+        private final long startTime = System.currentTimeMillis();
+        private long endTime = 0;
+        private String errorMessage;
+        
+        public VectorizationTaskStatus(String taskId, String documentId, int totalChunks) {
+            this.taskId = taskId;
+            this.documentId = documentId;
+            this.totalChunks = totalChunks;
+        }
+        
+        // Getters
+        public String getTaskId() { return taskId; }
+        public String getDocumentId() { return documentId; }
+        public int getTotalChunks() { return totalChunks; }
+        public int getProcessedChunks() { return processedChunks.get(); }
+        public int getSuccessfulChunks() { return successfulChunks.get(); }
+        public int getFailedChunks() { return failedChunks.get(); }
+        public ProcessingStatus getStatus() { return status; }
+        public long getStartTime() { return startTime; }
+        public long getEndTime() { return endTime; }
+        public String getErrorMessage() { return errorMessage; }
+        
+        public double getProgress() {
+            return totalChunks > 0 ? (double) processedChunks.get() / totalChunks : 0.0;
+        }
+        
+        public long getDuration() {
+            return endTime > 0 ? endTime - startTime : System.currentTimeMillis() - startTime;
+        }
+        
+        // Status update methods
+        public void setStatus(ProcessingStatus status) { this.status = status; }
+        public void setEndTime(long endTime) { this.endTime = endTime; }
+        public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+        public void incrementProcessed() { processedChunks.incrementAndGet(); }
+        public void incrementSuccessful() { successfulChunks.incrementAndGet(); }
+        public void incrementFailed() { failedChunks.incrementAndGet(); }
+    }
     
     @Autowired
     public VectorizationService(OllamaService ollamaService,
@@ -63,6 +120,79 @@ public class VectorizationService {
         } catch (Exception e) {
             log.error("Failed to vectorize and store document chunk: {}", documentChunk.getId(), e);
             throw new VectorStoreException("Failed to vectorize and store document chunk", e);
+        }
+    }
+    
+    /**
+     * 批量向量化文档片段并存储（带状态管理）
+     * 
+     * @param documentChunks 文档片段列表
+     * @return 向量化任务状态
+     * @throws VectorStoreException 向量化或存储失败时抛出异常
+     */
+    public VectorizationTaskStatus vectorizeAndStoreBatchWithStatus(List<DocumentChunk> documentChunks) {
+        if (documentChunks == null || documentChunks.isEmpty()) {
+            throw new IllegalArgumentException("Document chunks cannot be null or empty");
+        }
+        
+        // 创建任务状态
+        String taskId = "vectorization-task-" + taskCounter.incrementAndGet();
+        String documentId = documentChunks.get(0).getDocumentId();
+        VectorizationTaskStatus taskStatus = new VectorizationTaskStatus(taskId, documentId, documentChunks.size());
+        taskStatusMap.put(taskId, taskStatus);
+        
+        try {
+            log.info("Starting vectorization task {} for document {} with {} chunks", 
+                    taskId, documentId, documentChunks.size());
+            
+            taskStatus.setStatus(ProcessingStatus.VECTORIZING);
+            
+            List<VectorRecord> vectorRecords = new ArrayList<>();
+            
+            // 批量生成向量
+            for (DocumentChunk chunk : documentChunks) {
+                try {
+                    List<Float> vector = generateEmbedding(chunk.getContent());
+                    VectorRecord vectorRecord = createVectorRecord(chunk, vector);
+                    vectorRecords.add(vectorRecord);
+                    
+                    taskStatus.incrementProcessed();
+                    taskStatus.incrementSuccessful();
+                    
+                } catch (Exception e) {
+                    log.error("Failed to vectorize chunk {} in task {}, skipping", chunk.getId(), taskId, e);
+                    taskStatus.incrementProcessed();
+                    taskStatus.incrementFailed();
+                    // 继续处理其他片段，不因单个失败而中断整个批次
+                }
+            }
+            
+            if (vectorRecords.isEmpty()) {
+                log.warn("No vectors generated from {} chunks in task {}", documentChunks.size(), taskId);
+                taskStatus.setStatus(ProcessingStatus.FAILED);
+                taskStatus.setErrorMessage("No vectors could be generated from any chunks");
+                taskStatus.setEndTime(System.currentTimeMillis());
+                return taskStatus;
+            }
+            
+            // 批量存储到向量数据库
+            VectorStore vectorStore = vectorStoreFactory.getVectorStore();
+            vectorStore.storeBatch(vectorRecords);
+            
+            taskStatus.setStatus(ProcessingStatus.COMPLETED);
+            taskStatus.setEndTime(System.currentTimeMillis());
+            
+            log.info("Successfully completed vectorization task {} - processed {} chunks, {} successful, {} failed", 
+                    taskId, taskStatus.getProcessedChunks(), taskStatus.getSuccessfulChunks(), taskStatus.getFailedChunks());
+            
+            return taskStatus;
+            
+        } catch (Exception e) {
+            log.error("Failed to complete vectorization task {}", taskId, e);
+            taskStatus.setStatus(ProcessingStatus.FAILED);
+            taskStatus.setErrorMessage(e.getMessage());
+            taskStatus.setEndTime(System.currentTimeMillis());
+            throw new VectorStoreException("Failed to complete vectorization task: " + taskId, e);
         }
     }
     
@@ -205,6 +335,84 @@ public class VectorizationService {
             log.warn("Vector store health check failed", e);
             return false;
         }
+    }
+    
+    /**
+     * 获取向量化任务状态
+     * 
+     * @param taskId 任务ID
+     * @return 任务状态，如果不存在则返回null
+     */
+    public VectorizationTaskStatus getTaskStatus(String taskId) {
+        return taskStatusMap.get(taskId);
+    }
+    
+    /**
+     * 获取所有向量化任务状态
+     * 
+     * @return 所有任务状态列表
+     */
+    public List<VectorizationTaskStatus> getAllTaskStatuses() {
+        return new ArrayList<>(taskStatusMap.values());
+    }
+    
+    /**
+     * 获取指定文档的向量化任务状态
+     * 
+     * @param documentId 文档ID
+     * @return 该文档的任务状态列表
+     */
+    public List<VectorizationTaskStatus> getTaskStatusesByDocumentId(String documentId) {
+        return taskStatusMap.values().stream()
+                .filter(status -> documentId.equals(status.getDocumentId()))
+                .collect(Collectors.toList());
+    }
+    
+    /**
+     * 清理已完成的任务状态（保留最近100个）
+     */
+    public void cleanupCompletedTasks() {
+        List<VectorizationTaskStatus> completedTasks = taskStatusMap.values().stream()
+                .filter(status -> status.getStatus() == ProcessingStatus.COMPLETED || 
+                                status.getStatus() == ProcessingStatus.FAILED)
+                .sorted((a, b) -> Long.compare(b.getEndTime(), a.getEndTime()))
+                .collect(Collectors.toList());
+        
+        if (completedTasks.size() > 100) {
+            List<VectorizationTaskStatus> tasksToRemove = completedTasks.subList(100, completedTasks.size());
+            for (VectorizationTaskStatus task : tasksToRemove) {
+                taskStatusMap.remove(task.getTaskId());
+            }
+            log.info("Cleaned up {} completed vectorization tasks", tasksToRemove.size());
+        }
+    }
+    
+    /**
+     * 获取向量化服务统计信息
+     * 
+     * @return 统计信息
+     */
+    public Map<String, Object> getVectorizationStats() {
+        Map<String, Object> stats = getVectorStoreStats();
+        
+        // 添加任务统计
+        long totalTasks = taskStatusMap.size();
+        long completedTasks = taskStatusMap.values().stream()
+                .mapToLong(status -> status.getStatus() == ProcessingStatus.COMPLETED ? 1 : 0)
+                .sum();
+        long failedTasks = taskStatusMap.values().stream()
+                .mapToLong(status -> status.getStatus() == ProcessingStatus.FAILED ? 1 : 0)
+                .sum();
+        long processingTasks = taskStatusMap.values().stream()
+                .mapToLong(status -> status.getStatus() == ProcessingStatus.VECTORIZING ? 1 : 0)
+                .sum();
+        
+        stats.put("total_tasks", totalTasks);
+        stats.put("completed_tasks", completedTasks);
+        stats.put("failed_tasks", failedTasks);
+        stats.put("processing_tasks", processingTasks);
+        
+        return stats;
     }
     
     /**
