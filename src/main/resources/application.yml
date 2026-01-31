@@ -1,0 +1,152 @@
+# RAG知识库系统配置文件
+spring:
+  application:
+    name: rag-knowledge-base
+  
+  # 数据源配置
+  datasource:
+    url: jdbc:h2:file:./data/ragdb;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: 
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  
+  # H2数据库控制台（开发环境）
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+      settings:
+        web-allow-others: true
+  
+  # Redis配置（用于向量存储）
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+  
+  # 文件上传配置
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+      enabled: true
+  
+  # Jackson配置
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: false
+    default-property-inclusion: non_null
+
+# MyBatis配置
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: com.rag.knowledgebase.model
+  configuration:
+    map-underscore-to-camel-case: true
+    use-generated-keys: true
+    default-executor-type: reuse
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+# RAG系统配置
+rag:
+  # 模型配置
+  embedding-model: nomic-embed-text
+  llm-model: deepseek-r1:1.5b
+  
+  # 文档处理配置
+  chunk-size: 1000
+  chunk-overlap: 200
+  max-retrieval-results: 5
+  similarity-threshold: 0.7
+  
+  # LLM生成配置
+  max-tokens: 2000
+  temperature: 0.1
+  
+  # 向量数据库配置
+  vector-database: redis  # redis 或 h2-lucene
+  
+  # 文件处理配置
+  max-file-size: 52428800  # 50MB
+  min-file-size: 1024      # 1KB
+  supported-formats: pdf,doc,docx,txt
+  
+  # 性能配置
+  processing-timeout: 300  # 5分钟
+  retrieval-timeout: 10    # 10秒
+  llm-timeout: 60         # 1分钟
+  
+  # 错误处理配置
+  error-handling:
+    include-stack-trace: false
+    include-exception-class: false
+    default-retry-count: 3
+    retry-interval-ms: 1000
+    request-timeout-ms: 30000
+    file-processing-timeout-ms: 300000
+    enable-error-metrics: true
+    error-log-level: ERROR
+    show-technical-details: false
+    max-error-message-length: 500
+
+# Ollama配置
+ollama:
+  base-url: http://localhost:11434
+  timeout: 30s
+  connect-timeout: 10s
+  read-timeout: 60s
+
+# 日志配置
+logging:
+  level:
+    com.rag.knowledgebase: INFO
+    org.springframework.ai: DEBUG
+    dev.langchain4j: DEBUG
+    org.mybatis: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/rag-knowledge-base.log
+    max-size: 100MB
+    max-history: 30
+
+# 监控配置
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+# 服务器配置
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+  compression:
+    enabled: true
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,text/css,text/javascript,application/javascript
+  tomcat:
+    max-threads: 200
+    min-spare-threads: 10
