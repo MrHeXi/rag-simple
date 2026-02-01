@@ -63,6 +63,11 @@ public enum ErrorCode {
     CONFIGURATION_ERROR("CONFIGURATION_ERROR", "配置错误"),
     
     /**
+     * 无效配置
+     */
+    INVALID_CONFIGURATION("INVALID_CONFIGURATION", "无效配置"),
+    
+    /**
      * 文件验证失败
      */
     FILE_VALIDATION_FAILED("FILE_VALIDATION_FAILED", "文件验证失败"),
@@ -91,6 +96,11 @@ public enum ErrorCode {
      * 资源不存在
      */
     RESOURCE_NOT_FOUND("RESOURCE_NOT_FOUND", "资源不存在"),
+    
+    /**
+     * 无效请求
+     */
+    INVALID_REQUEST("INVALID_REQUEST", "无效请求"),
     
     /**
      * 请求超时
