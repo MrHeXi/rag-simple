@@ -1,0 +1,182 @@
+# RAG知识库系统生产环境配置文件
+spring:
+  application:
+    name: rag-knowledge-base
+  
+  # 数据源配置 - 生产环境
+  datasource:
+    url: jdbc:h2:file:./data/prod/ragdb;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: ${DB_USERNAME:raguser}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 10
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      leak-detection-threshold: 60000
+  
+  # H2数据库控制台（生产环境禁用）
+  h2:
+    console:
+      enabled: false
+  
+  # Redis配置（用于向量存储）
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 5000ms
+      database: ${REDIS_DATABASE:0}
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+          max-wait: 5000ms
+        shutdown-timeout: 100ms
+  
+  # 文件上传配置
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+      enabled: true
+      location: ${UPLOAD_TEMP_DIR:./temp}
+  
+  # Jackson配置
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+      indent-output: false
+    deserialization:
+      fail-on-unknown-properties: false
+    default-property-inclusion: non_null
+
+# MyBatis配置
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: com.rag.knowledgebase.model
+  configuration:
+    map-underscore-to-camel-case: true
+    use-generated-keys: true
+    default-executor-type: reuse
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+# RAG系统配置
+rag:
+  # 模型配置
+  embedding-model: ${EMBEDDING_MODEL:nomic-embed-text}
+  llm-model: ${LLM_MODEL:deepseek-r1:1.5b}
+  
+  # 文档处理配置
+  chunk-size: ${CHUNK_SIZE:1000}
+  chunk-overlap: ${CHUNK_OVERLAP:200}
+  max-retrieval-results: ${MAX_RETRIEVAL_RESULTS:5}
+  similarity-threshold: ${SIMILARITY_THRESHOLD:0.7}
+  
+  # LLM生成配置
+  max-tokens: ${MAX_TOKENS:2000}
+  temperature: ${TEMPERATURE:0.1}
+  
+  # 向量数据库配置
+  vector-database: ${VECTOR_DATABASE:redis}  # redis 或 h2-lucene
+  
+  # 文件处理配置
+  max-file-size: ${MAX_FILE_SIZE:104857600}  # 100MB
+  min-file-size: ${MIN_FILE_SIZE:1024}       # 1KB
+  supported-formats: ${SUPPORTED_FORMATS:pdf,doc,docx,txt}
+  
+  # 性能配置
+  processing-timeout: ${PROCESSING_TIMEOUT:600}  # 10分钟
+  retrieval-timeout: ${RETRIEVAL_TIMEOUT:15}     # 15秒
+  llm-timeout: ${LLM_TIMEOUT:120}                # 2分钟
+  
+  # 错误处理配置
+  error-handling:
+    include-stack-trace: false
+    include-exception-class: false
+    default-retry-count: ${ERROR_RETRY_COUNT:3}
+    retry-interval-ms: ${ERROR_RETRY_INTERVAL:2000}
+    request-timeout-ms: ${REQUEST_TIMEOUT:60000}
+    file-processing-timeout-ms: ${FILE_PROCESSING_TIMEOUT:600000}
+    enable-error-metrics: true
+    error-log-level: WARN
+    show-technical-details: false
+    max-error-message-length: 500
+
+# Ollama配置
+ollama:
+  base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+  timeout: ${OLLAMA_TIMEOUT:60s}
+  connect-timeout: ${OLLAMA_CONNECT_TIMEOUT:15s}
+  read-timeout: ${OLLAMA_READ_TIMEOUT:120s}
+
+# 日志配置
+logging:
+  level:
+    root: WARN
+    com.rag.knowledgebase: INFO
+    org.springframework.ai: WARN
+    dev.langchain4j: WARN
+    org.mybatis: WARN
+    org.springframework.web: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: ${LOG_FILE:./logs/rag-knowledge-base.log}
+    max-size: ${LOG_MAX_SIZE:200MB}
+    max-history: ${LOG_MAX_HISTORY:60}
+    total-size-cap: ${LOG_TOTAL_SIZE:10GB}
+
+# 监控配置
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+      show-components: when-authorized
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    tags:
+      application: rag-knowledge-base
+      environment: production
+
+# 服务器配置
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    context-path: ${CONTEXT_PATH:/api}
+  compression:
+    enabled: true
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,text/css,text/javascript,application/javascript
+    min-response-size: 1024
+  tomcat:
+    max-threads: ${MAX_THREADS:200}
+    min-spare-threads: ${MIN_SPARE_THREADS:20}
+    max-connections: ${MAX_CONNECTIONS:8192}
+    accept-count: ${ACCEPT_COUNT:100}
+    connection-timeout: ${CONNECTION_TIMEOUT:20000}
+  error:
+    include-stacktrace: never
+    include-message: always
+    include-binding-errors: never
+
+# 安全配置
+security:
+  # CORS配置
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+    allowed-methods: ${CORS_ALLOWED_METHODS:GET,POST,PUT,DELETE,OPTIONS}
+    allowed-headers: ${CORS_ALLOWED_HEADERS:*}
+    allow-credentials: ${CORS_ALLOW_CREDENTIALS:true}
+    max-age: ${CORS_MAX_AGE:3600}

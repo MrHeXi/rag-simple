@@ -1,0 +1,61 @@
+# RAG知识库系统后端Dockerfile
+# 多阶段构建，优化镜像大小
+
+# 构建阶段
+FROM maven:3.9.6-eclipse-temurin-17 AS builder
+
+WORKDIR /app
+
+# 复制Maven配置文件
+COPY pom.xml .
+COPY src ./src
+
+# 构建应用（跳过测试以加快构建速度）
+RUN mvn clean package -DskipTests -Dmaven.javadoc.skip=true
+
+# 运行阶段
+FROM eclipse-temurin:17-jre-alpine
+
+# 安装必要的工具
+RUN apk add --no-cache \
+    curl \
+    tzdata \
+    && rm -rf /var/cache/apk/*
+
+# 设置时区
+ENV TZ=Asia/Shanghai
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+# 创建应用用户
+RUN addgroup -g 1000 rag && \
+    adduser -D -s /bin/sh -u 1000 -G rag rag
+
+# 设置工作目录
+WORKDIR /app
+
+# 创建必要的目录
+RUN mkdir -p /app/data /app/logs /app/temp && \
+    chown -R rag:rag /app
+
+# 复制构建产物
+COPY --from=builder /app/target/knowledge-base-*.jar app.jar
+
+# 设置JVM参数
+ENV JAVA_OPTS="-Xmx2g -Xms1g -XX:+UseG1GC -XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
+
+# 设置Spring Boot参数
+ENV SPRING_PROFILES_ACTIVE=docker
+ENV SERVER_PORT=8080
+
+# 暴露端口
+EXPOSE 8080
+
+# 切换到应用用户
+USER rag
+
+# 健康检查
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8080/api/actuator/health || exit 1
+
+# 启动应用
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]

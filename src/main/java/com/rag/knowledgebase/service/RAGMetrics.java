@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -201,11 +202,11 @@ public class RAGMetrics {
                 .activeQuestions(activeQuestions.get())
                 .totalDocuments(totalDocuments.get())
                 .totalQuestions(totalQuestions.get())
-                .avgDocumentProcessingTime(documentProcessingTimer.mean())
-                .avgVectorizationTime(vectorizationTimer.mean())
-                .avgRetrievalTime(retrievalTimer.mean())
-                .avgLLMResponseTime(llmResponseTimer.mean())
-                .avgEndToEndTime(endToEndTimer.mean())
+                .avgDocumentProcessingTime(documentProcessingTimer.mean(TimeUnit.MILLISECONDS))
+                .avgVectorizationTime(vectorizationTimer.mean(TimeUnit.MILLISECONDS))
+                .avgRetrievalTime(retrievalTimer.mean(TimeUnit.MILLISECONDS))
+                .avgLLMResponseTime(llmResponseTimer.mean(TimeUnit.MILLISECONDS))
+                .avgEndToEndTime(endToEndTimer.mean(TimeUnit.MILLISECONDS))
                 .build();
     }
     

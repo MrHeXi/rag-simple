@@ -48,32 +48,69 @@ public class ChatController {
      * @param request 聊天请求
      * @return 流式聊天响应
      */
-    @MessageMapping("/ask")
-    @SendTo("/topic/answers")
-    public Flux<ChatResponse> askQuestion(ChatRequest request) {
+    @MessageMapping("/chat/ask")
+    public void askQuestion(ChatRequest request) {
         log.info("接收到WebSocket问答请求: sessionId={}, question={}", 
                 request.getSessionId(), request.getQuestion());
         
-        return processQuestionStreaming(request)
-                .doOnError(error -> log.error("WebSocket问答处理异常: {}", error.getMessage(), error))
-                .onErrorResume(error -> Flux.just(createErrorResponse(request, error)));
+        processQuestionStreaming(request)
+                .doOnError(error -> {
+                    log.error("WebSocket问答处理异常: {}", error.getMessage(), error);
+                    // 发送错误到对应的topic
+                    messagingTemplate.convertAndSend("/topic/chat/error", createErrorResponse(request, error));
+                })
+                .subscribe(
+                    response -> {
+                        // 根据响应类型发送到不同的topic
+                        switch (response.getType()) {
+                            case PARTIAL:
+                                messagingTemplate.convertAndSend("/topic/chat/stream", response);
+                                break;
+                            case COMPLETE:
+                                messagingTemplate.convertAndSend("/topic/chat/complete", response);
+                                break;
+                            case STATUS:
+                                messagingTemplate.convertAndSend("/topic/chat/response", response);
+                                break;
+                            case ERROR:
+                                messagingTemplate.convertAndSend("/topic/chat/error", response);
+                                break;
+                        }
+                    },
+                    error -> {
+                        log.error("WebSocket响应发送异常: {}", error.getMessage(), error);
+                        messagingTemplate.convertAndSend("/topic/chat/error", createErrorResponse(request, error));
+                    }
+                );
     }
     
     /**
      * 处理用户特定的问答请求
      * 
      * @param request 聊天请求
-     * @return 流式聊天响应
      */
-    @MessageMapping("/ask-private")
-    @SendToUser("/queue/answers")
-    public Flux<ChatResponse> askQuestionPrivate(ChatRequest request) {
+    @MessageMapping("/chat/ask-private")
+    public void askQuestionPrivate(ChatRequest request) {
         log.info("接收到私有WebSocket问答请求: sessionId={}, userId={}, question={}", 
                 request.getSessionId(), request.getUserId(), request.getQuestion());
         
-        return processQuestionStreaming(request)
-                .doOnError(error -> log.error("私有WebSocket问答处理异常: {}", error.getMessage(), error))
-                .onErrorResume(error -> Flux.just(createErrorResponse(request, error)));
+        String userDestination = "/user/" + request.getUserId() + "/queue/chat";
+        
+        processQuestionStreaming(request)
+                .doOnError(error -> {
+                    log.error("私有WebSocket问答处理异常: {}", error.getMessage(), error);
+                    messagingTemplate.convertAndSendToUser(request.getUserId(), "/queue/chat/error", createErrorResponse(request, error));
+                })
+                .subscribe(
+                    response -> {
+                        // 发送到用户特定的队列
+                        messagingTemplate.convertAndSendToUser(request.getUserId(), "/queue/chat", response);
+                    },
+                    error -> {
+                        log.error("私有WebSocket响应发送异常: {}", error.getMessage(), error);
+                        messagingTemplate.convertAndSendToUser(request.getUserId(), "/queue/chat/error", createErrorResponse(request, error));
+                    }
+                );
     }
     
     /**

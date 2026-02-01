@@ -68,7 +68,7 @@
                     <User />
                   </el-icon>
                   <el-icon v-else>
-                    <Robot />
+                    <Avatar />
                   </el-icon>
                 </el-avatar>
               </div>
@@ -124,7 +124,7 @@
               <div class="message-avatar">
                 <el-avatar :size="32">
                   <el-icon>
-                    <Robot />
+                    <Avatar />
                   </el-icon>
                 </el-avatar>
               </div>
@@ -179,7 +179,7 @@
 import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { 
-  ChatDotRound, Delete, User, Robot, Position, 
+  ChatDotRound, Delete, User, Avatar, Position, 
   CopyDocument, Refresh 
 } from '@element-plus/icons-vue'
 import PageHeader from '@/components/Layout/PageHeader.vue'

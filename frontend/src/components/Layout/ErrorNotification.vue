@@ -53,7 +53,7 @@
       <template #default>
         <div class="offline-content">
           <div class="offline-message">
-            <el-icon class="offline-icon"><WifiOff /></el-icon>
+            <el-icon class="offline-icon"><Connection /></el-icon>
             <span>网络连接已断开</span>
           </div>
           <el-button 
@@ -186,7 +186,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Warning, Close, WifiOff } from '@element-plus/icons-vue'
+import { Warning, Close, Connection } from '@element-plus/icons-vue'
 import { useErrorStore } from '@/stores/error'
 import { errorHandler } from '@/utils/errorHandler'
 import type { ErrorResponse } from '@/types'

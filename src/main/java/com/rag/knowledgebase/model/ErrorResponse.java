@@ -45,4 +45,11 @@ public class ErrorResponse {
      * 请求方法
      */
     private String method;
+    
+    /**
+     * 设置错误详情
+     */
+    public void setDetails(String details) {
+        this.details = details;
+    }
 }

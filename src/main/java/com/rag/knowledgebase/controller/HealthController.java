@@ -43,7 +43,7 @@ public class HealthController implements HealthIndicator {
      * @return 系统基础健康状态
      */
     @GetMapping
-    public ResponseEntity<Map<String, Object>> health() {
+    public ResponseEntity<Map<String, Object>> basicHealth() {
         Map<String, Object> health = new HashMap<>();
         health.put("status", "UP");
         health.put("timestamp", LocalDateTime.now());
