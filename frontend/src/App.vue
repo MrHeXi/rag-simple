@@ -1,5 +1,8 @@
 <template>
   <div id="app">
+    <!-- 全局错误通知组件 -->
+    <ErrorNotification />
+    
     <el-container class="app-container">
       <el-header class="app-header">
         <div class="header-content">
@@ -40,6 +43,7 @@
 
 <script setup lang="ts">
 import { Document, Upload, ChatDotRound } from '@element-plus/icons-vue'
+import ErrorNotification from '@/components/Layout/ErrorNotification.vue'
 </script>
 
 <style scoped>

@@ -1,5 +1,6 @@
 package com.rag.knowledgebase.service;
 
+import com.rag.knowledgebase.config.LoggingConfiguration;
 import com.rag.knowledgebase.config.RAGConfiguration;
 import com.rag.knowledgebase.exception.RAGException;
 import com.rag.knowledgebase.model.Citation;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,6 +25,7 @@ import java.util.regex.Pattern;
  * 
  * 负责调用本地LLM生成回答，实现上下文组装、提示词构建和流式回答生成。
  * 支持来源追踪和引用信息提取。
+ * 集成性能监控和日志记录。
  */
 @Slf4j
 @Service
@@ -32,6 +35,7 @@ public class QuestionAnsweringService {
     private final OllamaService ollamaService;
     private final RAGConfiguration ragConfiguration;
     private final CitationService citationService;
+    private final RAGMetrics ragMetrics;
     
     // 引用标记的正则表达式模式
     private static final Pattern CITATION_PATTERN = Pattern.compile("\\[文档片段\\s*(\\d+)\\]");
@@ -48,6 +52,11 @@ public class QuestionAnsweringService {
         if (!StringUtils.hasText(question)) {
             return Flux.error(new RAGException(ErrorCode.LLM_UNAVAILABLE, "问题不能为空"));
         }
+
+        long startTime = System.currentTimeMillis();
+        ragMetrics.incrementQuestionAsked();
+        
+        log.info("开始生成回答，问题: {}", question);
         
         log.debug("开始生成回答，问题长度: {}, 上下文长度: {}", 
                 question.length(), context != null ? context.length() : 0);
@@ -61,8 +70,37 @@ public class QuestionAnsweringService {
             // 调用LLM生成流式回答
             return ollamaService.generateCompletion(prompt, ragConfiguration.getLlmModel())
                     .doOnNext(response -> log.trace("接收到回答片段: {}", response))
-                    .doOnComplete(() -> log.debug("回答生成完成"))
+                    .doOnComplete(() -> {
+                        // 记录成功指标
+                        long duration = System.currentTimeMillis() - startTime;
+                        ragMetrics.recordLLMResponseTime(Duration.ofMillis(duration));
+                        ragMetrics.incrementAnswerGenerated();
+                        
+                        // 记录业务操作日志
+                        LoggingConfiguration.logBusinessOperation("ANSWER_GENERATED", "SUCCESS",
+                            "question", question.substring(0, Math.min(question.length(), 100)),
+                            "contextLength", context != null ? context.length() : 0,
+                            "duration", duration);
+                        
+                        // 记录性能日志
+                        LoggingConfiguration.logPerformance("LLM_RESPONSE", duration,
+                            "questionLength", question.length(),
+                            "contextLength", context != null ? context.length() : 0,
+                            "promptLength", prompt.length());
+                        
+                        log.debug("回答生成完成，耗时: {}ms", duration);
+                    })
                     .onErrorMap(Exception.class, e -> {
+                        // 记录失败指标
+                        long duration = System.currentTimeMillis() - startTime;
+                        ragMetrics.incrementErrorCount("LLM_GENERATION_FAILED", "QuestionAnsweringService");
+                        
+                        // 记录业务操作日志
+                        LoggingConfiguration.logBusinessOperation("ANSWER_GENERATED", "FAILED",
+                            "question", question.substring(0, Math.min(question.length(), 100)),
+                            "error", e.getMessage(),
+                            "duration", duration);
+                        
                         if (e instanceof RAGException) {
                             return e;
                         }
@@ -72,6 +110,16 @@ public class QuestionAnsweringService {
                     });
             
         } catch (Exception e) {
+            // 记录失败指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.incrementErrorCount("PROMPT_BUILD_FAILED", "QuestionAnsweringService");
+            
+            // 记录业务操作日志
+            LoggingConfiguration.logBusinessOperation("ANSWER_GENERATED", "FAILED",
+                "question", question.substring(0, Math.min(question.length(), 100)),
+                "error", e.getMessage(),
+                "duration", duration);
+            
             log.error("构建提示词或启动回答生成时发生异常", e);
             return Flux.error(new RAGException(ErrorCode.LLM_UNAVAILABLE, 
                     String.format("回答生成失败: %s", e.getMessage())));

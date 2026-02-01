@@ -1,5 +1,6 @@
 package com.rag.knowledgebase.service;
 
+import com.rag.knowledgebase.config.LoggingConfiguration;
 import com.rag.knowledgebase.config.RAGConfiguration;
 import com.rag.knowledgebase.mapper.DocumentChunkMapper;
 import com.rag.knowledgebase.mapper.DocumentMetadataMapper;
@@ -15,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -23,6 +25,7 @@ import java.util.stream.Collectors;
  * 
  * 负责根据用户问题检索相关文档片段，实现问题向量化、相似度搜索、
  * 结果排序和过滤等核心检索功能。
+ * 集成性能监控和日志记录。
  */
 @Slf4j
 @Service
@@ -33,18 +36,21 @@ public class RetrievalService {
     private final DocumentChunkMapper documentChunkMapper;
     private final DocumentMetadataMapper documentMetadataMapper;
     private final RAGConfiguration ragConfiguration;
+    private final RAGMetrics ragMetrics;
     
     @Autowired
     public RetrievalService(OllamaService ollamaService,
                            VectorStoreFactory vectorStoreFactory,
                            DocumentChunkMapper documentChunkMapper,
                            DocumentMetadataMapper documentMetadataMapper,
-                           RAGConfiguration ragConfiguration) {
+                           RAGConfiguration ragConfiguration,
+                           RAGMetrics ragMetrics) {
         this.ollamaService = ollamaService;
         this.vectorStoreFactory = vectorStoreFactory;
         this.documentChunkMapper = documentChunkMapper;
         this.documentMetadataMapper = documentMetadataMapper;
         this.ragConfiguration = ragConfiguration;
+        this.ragMetrics = ragMetrics;
     }
     
     /**
@@ -64,6 +70,8 @@ public class RetrievalService {
         if (maxResults <= 0) {
             maxResults = ragConfiguration.getMaxRetrievalResults();
         }
+        
+        long startTime = System.currentTimeMillis();
         
         try {
             log.debug("Retrieving relevant chunks for query: {} (max results: {})", query, maxResults);
@@ -85,12 +93,41 @@ public class RetrievalService {
             // 4. 排序和过滤结果
             List<RetrievalResult> filteredResults = sortAndFilterResults(retrievalResults, maxResults);
             
+            // 记录成功指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.recordRetrievalLatency(Duration.ofMillis(duration));
+            
+            // 记录业务操作日志
+            LoggingConfiguration.logBusinessOperation("RETRIEVAL", "SUCCESS",
+                "query", query.substring(0, Math.min(query.length(), 100)),
+                "maxResults", maxResults,
+                "foundResults", filteredResults.size(),
+                "candidateResults", vectorResults.size(),
+                "duration", duration);
+            
+            // 记录性能日志
+            LoggingConfiguration.logPerformance("RETRIEVAL", duration,
+                "queryLength", query.length(),
+                "maxResults", maxResults,
+                "foundResults", filteredResults.size(),
+                "candidateResults", vectorResults.size());
+            
             log.info("Retrieved {} relevant chunks for query (filtered from {} candidates)", 
                     filteredResults.size(), vectorResults.size());
             
             return filteredResults;
             
         } catch (Exception e) {
+            // 记录失败指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.incrementErrorCount("RETRIEVAL_FAILED", "RetrievalService");
+            
+            // 记录业务操作日志
+            LoggingConfiguration.logBusinessOperation("RETRIEVAL", "FAILED",
+                "query", query.substring(0, Math.min(query.length(), 100)),
+                "error", e.getMessage(),
+                "duration", duration);
+            
             log.error("Failed to retrieve relevant chunks for query: {}", query, e);
             throw new VectorStoreException("Failed to retrieve relevant chunks", e);
         }

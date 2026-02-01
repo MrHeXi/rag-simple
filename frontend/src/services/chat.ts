@@ -1,5 +1,7 @@
 import apiService from './api'
 import webSocketService from './websocket'
+import { handleWebSocketError, handleApiError } from '@/utils/errorHandler'
+import { retryWebSocketConnection, retryNetworkRequest } from '@/utils/retryMechanism'
 import type { ChatRequest, ChatResponse } from '@/types'
 
 class ChatService {
@@ -8,10 +10,15 @@ class ChatService {
   // 初始化WebSocket连接
   async initializeWebSocket(): Promise<void> {
     try {
-      await webSocketService.connect()
-      this.isWebSocketConnected = true
+      await retryWebSocketConnection(async () => {
+        await webSocketService.connect()
+        this.isWebSocketConnected = true
+      })
     } catch (error) {
-      console.error('Failed to initialize WebSocket:', error)
+      handleWebSocketError(error, { 
+        customMessage: 'WebSocket连接失败',
+        showNotification: true 
+      })
       this.isWebSocketConnected = false
       throw error
     }
@@ -19,8 +26,12 @@ class ChatService {
 
   // 断开WebSocket连接
   disconnectWebSocket(): void {
-    webSocketService.disconnect()
-    this.isWebSocketConnected = false
+    try {
+      webSocketService.disconnect()
+      this.isWebSocketConnected = false
+    } catch (error) {
+      handleWebSocketError(error, { silent: true })
+    }
   }
 
   // 发送问题（使用WebSocket进行流式响应）
@@ -33,31 +44,46 @@ class ChatService {
       onError?: (error: any) => void
     }
   ): Promise<void> {
-    if (!this.isWebSocketConnected) {
-      await this.initializeWebSocket()
-    }
+    try {
+      if (!this.isWebSocketConnected) {
+        await this.initializeWebSocket()
+      }
 
-    const request: ChatRequest = {
-      question,
-      sessionId,
-      parameters: {}
-    }
+      const request: ChatRequest = {
+        question,
+        sessionId,
+        parameters: {}
+      }
 
-    // 设置监听器
-    if (callbacks?.onChunk) {
-      webSocketService.onStreamResponse(callbacks.onChunk)
-    }
+      // 设置监听器
+      if (callbacks?.onChunk) {
+        webSocketService.onStreamResponse(callbacks.onChunk)
+      }
 
-    if (callbacks?.onComplete) {
-      webSocketService.onResponseComplete(callbacks.onComplete)
-    }
+      if (callbacks?.onComplete) {
+        webSocketService.onResponseComplete(callbacks.onComplete)
+      }
 
-    if (callbacks?.onError) {
-      webSocketService.onError(callbacks.onError)
-    }
+      if (callbacks?.onError) {
+        webSocketService.onError((error) => {
+          handleWebSocketError(error, { 
+            customMessage: '流式问答过程中发生错误',
+            showMessage: true 
+          })
+          callbacks.onError?.(error)
+        })
+      }
 
-    // 发送请求
-    webSocketService.sendChatRequest(request)
+      // 发送请求
+      webSocketService.sendChatRequest(request)
+    } catch (error) {
+      handleWebSocketError(error, { 
+        customMessage: '发送问题失败',
+        showMessage: true 
+      })
+      callbacks?.onError?.(error)
+      throw error
+    }
   }
 
   // 发送问题（使用HTTP请求，非流式）
@@ -69,10 +95,15 @@ class ChatService {
         parameters: {}
       }
 
-      const response = await apiService.post('/chat/ask', request)
+      const response = await retryNetworkRequest(() => 
+        apiService.post('/chat/ask', request)
+      )
       return response.data
     } catch (error) {
-      console.error('Failed to ask question:', error)
+      handleApiError(error, { 
+        customMessage: '发送问题失败',
+        showMessage: true 
+      })
       throw error
     }
   }
@@ -80,10 +111,15 @@ class ChatService {
   // 获取聊天历史
   async getChatHistory(sessionId: string): Promise<ChatResponse[]> {
     try {
-      const response = await apiService.get(`/chat/history/${sessionId}`)
+      const response = await retryNetworkRequest(() => 
+        apiService.get(`/chat/history/${sessionId}`)
+      )
       return response.data
     } catch (error) {
-      console.error('Failed to get chat history:', error)
+      handleApiError(error, { 
+        customMessage: '获取聊天历史失败',
+        showMessage: true 
+      })
       throw error
     }
   }
@@ -91,10 +127,15 @@ class ChatService {
   // 创建新的聊天会话
   async createSession(): Promise<string> {
     try {
-      const response = await apiService.post('/chat/session')
+      const response = await retryNetworkRequest(() => 
+        apiService.post('/chat/session')
+      )
       return response.data.sessionId
     } catch (error) {
-      console.error('Failed to create session:', error)
+      handleApiError(error, { 
+        customMessage: '创建聊天会话失败',
+        showMessage: true 
+      })
       throw error
     }
   }
@@ -102,9 +143,14 @@ class ChatService {
   // 删除聊天会话
   async deleteSession(sessionId: string): Promise<void> {
     try {
-      await apiService.delete(`/chat/session/${sessionId}`)
+      await retryNetworkRequest(() => 
+        apiService.delete(`/chat/session/${sessionId}`)
+      )
     } catch (error) {
-      console.error('Failed to delete session:', error)
+      handleApiError(error, { 
+        customMessage: '删除聊天会话失败',
+        showMessage: true 
+      })
       throw error
     }
   }

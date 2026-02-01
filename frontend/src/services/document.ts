@@ -1,14 +1,27 @@
 import apiService from './api'
+import { handleUploadError, handleApiError } from '@/utils/errorHandler'
+import { retryFileUpload, retryNetworkRequest } from '@/utils/retryMechanism'
 import type { DocumentMetadata, UploadResponse, ProcessingStatus } from '@/types'
 
 class DocumentService {
   // 上传文档
   async uploadDocument(file: File, onProgress?: (progress: number) => void): Promise<UploadResponse> {
     try {
-      const response = await apiService.uploadFile('/documents/upload', file, onProgress)
+      // 验证文件
+      const validation = this.validateFile(file)
+      if (!validation.valid) {
+        throw new Error(validation.message)
+      }
+
+      // 使用重试机制上传文件
+      const response = await retryFileUpload(
+        () => apiService.uploadFile('/documents/upload', file, onProgress),
+        file.name
+      )
       return response.data
     } catch (error) {
-      console.error('Document upload failed:', error)
+      // 记录上传错误
+      handleUploadError(error, file.name, { showMessage: true })
       throw error
     }
   }
@@ -16,10 +29,15 @@ class DocumentService {
   // 获取文档处理状态
   async getProcessingStatus(documentId: string): Promise<ProcessingStatus> {
     try {
-      const response = await apiService.get(`/documents/${documentId}/status`)
+      const response = await retryNetworkRequest(() => 
+        apiService.get(`/documents/${documentId}/status`)
+      )
       return response.data.status
     } catch (error) {
-      console.error('Failed to get processing status:', error)
+      handleApiError(error, { 
+        customMessage: '获取文档处理状态失败',
+        showMessage: true 
+      })
       throw error
     }
   }
@@ -27,10 +45,15 @@ class DocumentService {
   // 获取文档列表
   async getDocuments(): Promise<DocumentMetadata[]> {
     try {
-      const response = await apiService.get('/documents')
+      const response = await retryNetworkRequest(() => 
+        apiService.get('/documents')
+      )
       return response.data
     } catch (error) {
-      console.error('Failed to get documents:', error)
+      handleApiError(error, { 
+        customMessage: '获取文档列表失败',
+        showMessage: true 
+      })
       throw error
     }
   }
@@ -38,10 +61,15 @@ class DocumentService {
   // 获取文档详情
   async getDocument(documentId: string): Promise<DocumentMetadata> {
     try {
-      const response = await apiService.get(`/documents/${documentId}`)
+      const response = await retryNetworkRequest(() => 
+        apiService.get(`/documents/${documentId}`)
+      )
       return response.data
     } catch (error) {
-      console.error('Failed to get document:', error)
+      handleApiError(error, { 
+        customMessage: '获取文档详情失败',
+        showMessage: true 
+      })
       throw error
     }
   }
@@ -49,9 +77,14 @@ class DocumentService {
   // 删除文档
   async deleteDocument(documentId: string): Promise<void> {
     try {
-      await apiService.delete(`/documents/${documentId}`)
+      await retryNetworkRequest(() => 
+        apiService.delete(`/documents/${documentId}`)
+      )
     } catch (error) {
-      console.error('Failed to delete document:', error)
+      handleApiError(error, { 
+        customMessage: '删除文档失败',
+        showMessage: true 
+      })
       throw error
     }
   }

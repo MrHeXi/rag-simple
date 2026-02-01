@@ -1,5 +1,6 @@
 package com.rag.knowledgebase.service;
 
+import com.rag.knowledgebase.config.LoggingConfiguration;
 import com.rag.knowledgebase.config.RAGConfiguration;
 import com.rag.knowledgebase.model.DocumentChunk;
 import com.rag.knowledgebase.model.VectorRecord;
@@ -11,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,6 +23,7 @@ import java.util.stream.Collectors;
  * 
  * 负责将文档片段转换为向量并存储到向量数据库中。
  * 整合文档切片、向量生成和存储流程，支持批量处理和状态管理。
+ * 集成性能监控和日志记录。
  */
 @Slf4j
 @Service
@@ -29,6 +32,7 @@ public class VectorizationService {
     private final OllamaService ollamaService;
     private final VectorStoreFactory vectorStoreFactory;
     private final RAGConfiguration ragConfiguration;
+    private final RAGMetrics ragMetrics;
     
     // 向量化任务状态管理
     private final Map<String, VectorizationTaskStatus> taskStatusMap = new ConcurrentHashMap<>();
@@ -87,10 +91,12 @@ public class VectorizationService {
     @Autowired
     public VectorizationService(OllamaService ollamaService,
                                VectorStoreFactory vectorStoreFactory,
-                               RAGConfiguration ragConfiguration) {
+                               RAGConfiguration ragConfiguration,
+                               RAGMetrics ragMetrics) {
         this.ollamaService = ollamaService;
         this.vectorStoreFactory = vectorStoreFactory;
         this.ragConfiguration = ragConfiguration;
+        this.ragMetrics = ragMetrics;
     }
     
     /**
@@ -419,7 +425,35 @@ public class VectorizationService {
      * 生成文本的嵌入向量
      */
     private List<Float> generateEmbedding(String text) {
-        return ollamaService.generateEmbedding(text, ragConfiguration.getEmbeddingModel());
+        long startTime = System.currentTimeMillis();
+        
+        try {
+            List<Float> embedding = ollamaService.generateEmbedding(text, ragConfiguration.getEmbeddingModel());
+            
+            // 记录向量化指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.recordVectorizationTime(Duration.ofMillis(duration));
+            
+            // 记录性能日志
+            LoggingConfiguration.logPerformance("VECTORIZATION", duration,
+                "textLength", text.length(),
+                "vectorDimension", embedding.size());
+            
+            return embedding;
+            
+        } catch (Exception e) {
+            // 记录失败指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.incrementErrorCount("VECTORIZATION_FAILED", "VectorizationService");
+            
+            // 记录业务操作日志
+            LoggingConfiguration.logBusinessOperation("VECTORIZATION", "FAILED",
+                "textLength", text.length(),
+                "error", e.getMessage(),
+                "duration", duration);
+            
+            throw e;
+        }
     }
     
     /**

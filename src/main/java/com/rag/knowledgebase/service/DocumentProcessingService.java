@@ -1,5 +1,6 @@
 package com.rag.knowledgebase.service;
 
+import com.rag.knowledgebase.config.LoggingConfiguration;
 import com.rag.knowledgebase.exception.RAGException;
 import com.rag.knowledgebase.mapper.DocumentChunkMapper;
 import com.rag.knowledgebase.mapper.DocumentMetadataMapper;
@@ -27,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +39,7 @@ import java.util.UUID;
  * 
  * 负责PDF文档的解析、验证、文本提取和元数据处理。
  * 使用Apache Tika进行文档解析和内容提取。
+ * 集成性能监控和日志记录。
  */
 @Slf4j
 @Service
@@ -48,6 +51,7 @@ public class DocumentProcessingService {
     private final DocumentChunkingService documentChunkingService;
     private final FileValidationService fileValidationService;
     private final DocumentDeduplicationService deduplicationService;
+    private final RAGMetrics ragMetrics;
     private final Tika tika = new Tika();
     
     /**
@@ -221,7 +225,11 @@ public class DocumentProcessingService {
      */
     @Transactional
     public ProcessingResult processDocument(MultipartFile file) {
+        long startTime = System.currentTimeMillis();
         log.info("开始处理文档: {}", file.getOriginalFilename());
+        
+        // 增加活跃文档处理计数
+        ragMetrics.incrementActiveDocumentProcessing();
         
         ProcessingResult.ProcessingResultBuilder resultBuilder = ProcessingResult.builder()
             .startTime(LocalDateTime.now());
@@ -236,6 +244,16 @@ public class DocumentProcessingService {
                 DocumentMetadata existingDoc = deduplicationResult.getExistingDocument();
                 log.info("发现重复文档: {}, 已存在ID: {}, 校验和: {}", 
                     file.getOriginalFilename(), existingDoc.getId(), deduplicationResult.getChecksum());
+                
+                // 记录重复文档处理
+                long duration = System.currentTimeMillis() - startTime;
+                LoggingConfiguration.logBusinessOperation("DOCUMENT_DUPLICATE_DETECTED", "SUCCESS",
+                    "filename", file.getOriginalFilename(),
+                    "existingId", existingDoc.getId(),
+                    "duration", duration);
+                
+                ragMetrics.decrementActiveDocumentProcessing();
+                
                 return resultBuilder
                     .documentId(existingDoc.getId())
                     .status(ProcessingStatus.COMPLETED)
@@ -274,6 +292,27 @@ public class DocumentProcessingService {
             metadata.setProcessingEndTime(LocalDateTime.now());
             updateProcessingStatus(metadata.getId(), ProcessingStatus.COMPLETED);
             
+            // 记录成功处理指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.recordDocumentProcessingTime(Duration.ofMillis(duration));
+            ragMetrics.incrementDocumentProcessed();
+            ragMetrics.decrementActiveDocumentProcessing();
+            
+            // 记录业务操作日志
+            LoggingConfiguration.logBusinessOperation("DOCUMENT_PROCESSED", "SUCCESS",
+                "filename", file.getOriginalFilename(),
+                "documentId", metadata.getId(),
+                "chunks", chunks.size(),
+                "characters", content.length(),
+                "duration", duration);
+            
+            // 记录性能日志
+            LoggingConfiguration.logPerformance("DOCUMENT_PROCESSING", duration,
+                "filename", file.getOriginalFilename(),
+                "fileSize", file.getSize(),
+                "chunks", chunks.size(),
+                "characters", content.length());
+            
             log.info("文档处理完成: {}, 生成 {} 个片段", file.getOriginalFilename(), chunks.size());
             
             return resultBuilder
@@ -288,6 +327,18 @@ public class DocumentProcessingService {
                 
         } catch (Exception e) {
             log.error("文档处理失败: {}", file.getOriginalFilename(), e);
+            
+            // 记录失败指标
+            long duration = System.currentTimeMillis() - startTime;
+            ragMetrics.incrementDocumentFailed();
+            ragMetrics.decrementActiveDocumentProcessing();
+            ragMetrics.incrementErrorCount("DOCUMENT_PROCESSING_FAILED", "DocumentProcessingService");
+            
+            // 记录业务操作日志
+            LoggingConfiguration.logBusinessOperation("DOCUMENT_PROCESSED", "FAILED",
+                "filename", file.getOriginalFilename(),
+                "error", e.getMessage(),
+                "duration", duration);
             
             String documentId = resultBuilder.build().getDocumentId();
             if (documentId != null) {
