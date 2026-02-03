@@ -5,8 +5,11 @@ import com.rag.knowledgebase.config.RAGConfiguration;
 import com.rag.knowledgebase.exception.RAGException;
 import com.rag.knowledgebase.model.enums.ErrorCode;
 import com.rag.knowledgebase.model.ollama.*;
+import com.rag.knowledgebase.service.ai.AIModelInfo;
+import com.rag.knowledgebase.service.ai.AIModelService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -17,7 +20,10 @@ import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Ollama集成服务
@@ -32,13 +38,21 @@ import java.util.List;
  * - 错误处理和重试
  */
 @Slf4j
-@Service
+@Service("ollamaService")
 @RequiredArgsConstructor
-public class OllamaService {
+public class OllamaService implements AIModelService {
     
     private final OllamaConfiguration ollamaConfig;
     private final RAGConfiguration ragConfig;
     private final WebClient webClient;
+    
+    public OllamaService(OllamaConfiguration ollamaConfig, 
+                        RAGConfiguration ragConfig,
+                        @Qualifier("ollamaWebClient") WebClient webClient) {
+        this.ollamaConfig = ollamaConfig;
+        this.ragConfig = ragConfig;
+        this.webClient = webClient;
+    }
     
     /**
      * 生成文本的嵌入向量
@@ -234,11 +248,11 @@ public class OllamaService {
      * 
      * @return 可用模型列表
      */
-    public List<OllamaModelInfo> getAvailableModels() {
+    public List<AIModelInfo> getAvailableModels() {
         log.debug("获取可用模型列表");
         
         try {
-            List<OllamaModelInfo> models = webClient.get()
+            List<OllamaModelInfo> ollamaModels = webClient.get()
                     .uri("/api/tags")
                     .retrieve()
                     .bodyToFlux(OllamaModelInfo.class)
@@ -246,13 +260,77 @@ public class OllamaService {
                     .collectList()
                     .block();
             
-            log.debug("获取到 {} 个可用模型", models != null ? models.size() : 0);
-            return models;
+            if (ollamaModels == null) {
+                log.warn("无法获取Ollama模型列表");
+                return List.of();
+            }
+            
+            // 转换为通用AIModelInfo格式
+            List<AIModelInfo> modelInfos = ollamaModels.stream()
+                    .map(this::convertToAIModelInfo)
+                    .collect(Collectors.toList());
+            
+            log.debug("获取到 {} 个可用模型", modelInfos.size());
+            return modelInfos;
             
         } catch (Exception e) {
             log.error("获取模型列表时发生异常", e);
             throw new RAGException(ErrorCode.LLM_UNAVAILABLE, 
                     String.format("获取模型列表失败: %s", e.getMessage()));
+        }
+    }
+    
+    @Override
+    public String getProviderType() {
+        return "ollama";
+    }
+    
+    @Override
+    public Map<String, Object> getServiceConfig() {
+        Map<String, Object> config = new HashMap<>();
+        config.put("provider", "ollama");
+        config.put("baseUrl", ollamaConfig.getBaseUrl());
+        config.put("timeout", ollamaConfig.getTimeout().toString());
+        config.put("maxRetries", ollamaConfig.getMaxRetries());
+        config.put("defaultEmbeddingModel", ragConfig.getEmbeddingModel());
+        config.put("defaultLlmModel", ragConfig.getLlmModel());
+        return config;
+    }
+    
+    /**
+     * 将Ollama模型信息转换为通用AI模型信息
+     */
+    private AIModelInfo convertToAIModelInfo(OllamaModelInfo ollamaModel) {
+        return AIModelInfo.builder()
+                .name(ollamaModel.getName())
+                .displayName(ollamaModel.getName())
+                .type(determineModelType(ollamaModel.getName()))
+                .version(ollamaModel.getVersion())
+                .description("Ollama本地模型: " + ollamaModel.getName())
+                .size(ollamaModel.getSize())
+                .provider("ollama")
+                .status("available")
+                .supportsStreaming(true)
+                .createdAt(System.currentTimeMillis())
+                .modifiedAt(ollamaModel.getModifiedAt())
+                .build();
+    }
+    
+    /**
+     * 根据模型名称判断模型类型
+     */
+    private String determineModelType(String modelName) {
+        if (modelName == null) {
+            return "unknown";
+        }
+        
+        String lowerName = modelName.toLowerCase();
+        if (lowerName.contains("embed") || lowerName.contains("embedding")) {
+            return "embedding";
+        } else if (lowerName.contains("chat") || lowerName.contains("instruct")) {
+            return "chat";
+        } else {
+            return "completion";
         }
     }
     

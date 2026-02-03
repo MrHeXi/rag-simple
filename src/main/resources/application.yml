@@ -63,6 +63,9 @@ mybatis:
 
 # RAG系统配置
 rag:
+  # AI服务提供商配置
+  ai-provider: ollama  # ollama, openai, claude, qianwen, wenxin
+  
   # 模型配置
   embedding-model: nomic-embed-text
   llm-model: deepseek-r1:1.5b
@@ -103,12 +106,27 @@ rag:
     show-technical-details: false
     max-error-message-length: 500
 
-# Ollama配置
+# Ollama配置（本地模型服务）
 ollama:
   base-url: http://localhost:11434
   timeout: 30s
   connect-timeout: 10s
   read-timeout: 60s
+  max-retries: 3
+  retry-interval: 1s
+
+# OpenAI配置（外部API服务）
+openai:
+  base-url: https://api.openai.com
+  api-key: ${OPENAI_API_KEY:}  # 从环境变量获取
+  default-embedding-model: text-embedding-ada-002
+  default-llm-model: gpt-3.5-turbo
+  timeout: 30s
+  connect-timeout: 10s
+  read-timeout: 5m
+  max-retries: 3
+  retry-interval: 1s
+  organization-id: ${OPENAI_ORG_ID:}  # 可选，企业账户使用
 
 # 日志配置
 logging:

@@ -5,6 +5,8 @@ import com.rag.knowledgebase.config.RAGConfiguration;
 import com.rag.knowledgebase.model.DocumentChunk;
 import com.rag.knowledgebase.model.VectorRecord;
 import com.rag.knowledgebase.model.enums.ProcessingStatus;
+import com.rag.knowledgebase.service.ai.AIModelService;
+import com.rag.knowledgebase.service.ai.AIServiceFactory;
 import com.rag.knowledgebase.service.vector.VectorStore;
 import com.rag.knowledgebase.service.vector.VectorStoreException;
 import com.rag.knowledgebase.service.vector.VectorStoreFactory;
@@ -24,12 +26,17 @@ import java.util.stream.Collectors;
  * 负责将文档片段转换为向量并存储到向量数据库中。
  * 整合文档切片、向量生成和存储流程，支持批量处理和状态管理。
  * 集成性能监控和日志记录。
+ * 
+ * 支持多种AI服务提供商的嵌入模型：
+ * - Ollama (本地嵌入模型)
+ * - OpenAI (text-embedding系列)
+ * - 其他兼容提供商
  */
 @Slf4j
 @Service
 public class VectorizationService {
     
-    private final OllamaService ollamaService;
+    private final AIServiceFactory aiServiceFactory;
     private final VectorStoreFactory vectorStoreFactory;
     private final RAGConfiguration ragConfiguration;
     private final RAGMetrics ragMetrics;
@@ -89,11 +96,11 @@ public class VectorizationService {
     }
     
     @Autowired
-    public VectorizationService(OllamaService ollamaService,
+    public VectorizationService(AIServiceFactory aiServiceFactory,
                                VectorStoreFactory vectorStoreFactory,
                                RAGConfiguration ragConfiguration,
                                RAGMetrics ragMetrics) {
-        this.ollamaService = ollamaService;
+        this.aiServiceFactory = aiServiceFactory;
         this.vectorStoreFactory = vectorStoreFactory;
         this.ragConfiguration = ragConfiguration;
         this.ragMetrics = ragMetrics;
@@ -428,7 +435,9 @@ public class VectorizationService {
         long startTime = System.currentTimeMillis();
         
         try {
-            List<Float> embedding = ollamaService.generateEmbedding(text, ragConfiguration.getEmbeddingModel());
+            // 获取当前配置的AI服务
+            AIModelService aiService = aiServiceFactory.getAIService();
+            List<Float> embedding = aiService.generateEmbedding(text, ragConfiguration.getEmbeddingModel());
             
             // 记录向量化指标
             long duration = System.currentTimeMillis() - startTime;

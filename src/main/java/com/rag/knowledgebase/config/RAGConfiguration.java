@@ -76,6 +76,14 @@ public class RAGConfiguration {
     private String vectorDatabase = "redis";
     
     /**
+     * AI服务提供商类型
+     * 支持 "ollama" (本地Ollama), "openai" (OpenAI API), "claude" (Anthropic Claude)等
+     */
+    @Pattern(regexp = "^(ollama|openai|claude|qianwen|wenxin)$", 
+             message = "AI服务提供商必须是 ollama, openai, claude, qianwen 或 wenxin")
+    private String aiProvider = "ollama";
+    
+    /**
      * 相似度搜索的最小阈值
      * 低于此阈值的结果将被过滤
      */
@@ -196,6 +204,22 @@ public class RAGConfiguration {
     }
     
     /**
+     * 更新AI服务提供商配置
+     */
+    public void updateAiProvider(String newProvider) {
+        if (!Objects.equals(this.aiProvider, newProvider)) {
+            String oldProvider = this.aiProvider;
+            this.aiProvider = newProvider;
+            
+            log.info("AI服务提供商配置已更新: {} -> {}", oldProvider, newProvider);
+            
+            if (enableHotReload) {
+                publishConfigurationChangeEvent("aiProvider", oldProvider, newProvider);
+            }
+        }
+    }
+    
+    /**
      * 检查嵌入模型是否受支持
      */
     public boolean isEmbeddingModelSupported(String model) {
@@ -217,12 +241,22 @@ public class RAGConfiguration {
     }
     
     /**
+     * 检查AI服务提供商是否受支持
+     */
+    public boolean isAiProviderSupported(String provider) {
+        return "ollama".equals(provider) || "openai".equals(provider) || 
+               "claude".equals(provider) || "qianwen".equals(provider) || 
+               "wenxin".equals(provider);
+    }
+    
+    /**
      * 验证配置的有效性
      */
     public boolean isValid() {
         return isEmbeddingModelSupported(embeddingModel) &&
                isLlmModelSupported(llmModel) &&
                isVectorDatabaseSupported(vectorDatabase) &&
+               isAiProviderSupported(aiProvider) &&
                chunkSize > chunkOverlap &&
                similarityThreshold >= 0.0 && similarityThreshold <= 1.0 &&
                temperature >= 0.0 && temperature <= 2.0;
@@ -233,8 +267,8 @@ public class RAGConfiguration {
      */
     public String getConfigurationSummary() {
         return String.format(
-            "RAG配置 [嵌入模型: %s, LLM模型: %s, 向量数据库: %s, 切片大小: %d, 检索数量: %d]",
-            embeddingModel, llmModel, vectorDatabase, chunkSize, maxRetrievalResults
+            "RAG配置 [AI提供商: %s, 嵌入模型: %s, LLM模型: %s, 向量数据库: %s, 切片大小: %d, 检索数量: %d]",
+            aiProvider, embeddingModel, llmModel, vectorDatabase, chunkSize, maxRetrievalResults
         );
     }
     

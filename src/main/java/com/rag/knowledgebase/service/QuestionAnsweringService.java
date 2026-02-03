@@ -6,6 +6,8 @@ import com.rag.knowledgebase.exception.RAGException;
 import com.rag.knowledgebase.model.Citation;
 import com.rag.knowledgebase.model.RetrievalResult;
 import com.rag.knowledgebase.model.enums.ErrorCode;
+import com.rag.knowledgebase.service.ai.AIModelService;
+import com.rag.knowledgebase.service.ai.AIServiceFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,16 +25,22 @@ import java.util.regex.Pattern;
 /**
  * 问答引擎服务
  * 
- * 负责调用本地LLM生成回答，实现上下文组装、提示词构建和流式回答生成。
+ * 负责调用AI模型生成回答，实现上下文组装、提示词构建和流式回答生成。
  * 支持来源追踪和引用信息提取。
  * 集成性能监控和日志记录。
+ * 
+ * 支持多种AI服务提供商：
+ * - Ollama (本地模型)
+ * - OpenAI (GPT系列)
+ * - Anthropic (Claude系列)
+ * - 其他兼容提供商
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class QuestionAnsweringService {
     
-    private final OllamaService ollamaService;
+    private final AIServiceFactory aiServiceFactory;
     private final RAGConfiguration ragConfiguration;
     private final CitationService citationService;
     private final RAGMetrics ragMetrics;
@@ -67,8 +75,11 @@ public class QuestionAnsweringService {
             
             log.debug("构建的提示词长度: {}", prompt.length());
             
-            // 调用LLM生成流式回答
-            return ollamaService.generateCompletion(prompt, ragConfiguration.getLlmModel())
+            // 获取当前配置的AI服务
+            AIModelService aiService = aiServiceFactory.getAIService();
+            
+            // 调用AI模型生成流式回答
+            return aiService.generateCompletion(prompt, ragConfiguration.getLlmModel())
                     .doOnNext(response -> log.trace("接收到回答片段: {}", response))
                     .doOnComplete(() -> {
                         // 记录成功指标
@@ -159,9 +170,12 @@ public class QuestionAnsweringService {
             // 构建增强的提示词（包含引用指导）
             String prompt = buildPromptWithCitationGuidance(question, context);
             
+            // 获取当前配置的AI服务
+            AIModelService aiService = aiServiceFactory.getAIService();
+            
             // 生成回答
             StringBuilder answerBuilder = new StringBuilder();
-            ollamaService.generateCompletion(prompt, ragConfiguration.getLlmModel())
+            aiService.generateCompletion(prompt, ragConfiguration.getLlmModel())
                     .doOnNext(answerBuilder::append)
                     .blockLast(); // 等待完整回答
             
@@ -415,9 +429,12 @@ public class QuestionAnsweringService {
             // 构建增强的提示词（包含引用指导）
             String prompt = buildPromptWithCitationGuidance(question, context);
             
+            // 获取当前配置的AI服务
+            AIModelService aiService = aiServiceFactory.getAIService();
+            
             // 生成回答
             StringBuilder answerBuilder = new StringBuilder();
-            ollamaService.generateCompletion(prompt, ragConfiguration.getLlmModel())
+            aiService.generateCompletion(prompt, ragConfiguration.getLlmModel())
                     .doOnNext(answerBuilder::append)
                     .blockLast(); // 等待完整回答
             

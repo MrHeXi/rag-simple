@@ -11,7 +11,10 @@ RAG知识库系统是一个完全本地化部署的智能问答系统，支持PD
 - **向量存储**: Redis Search / H2+Lucene
 - **文档处理**: Apache Tika 2.9.1
 - **向量搜索**: Apache Lucene 9.8.0
-- **AI集成**: Ollama本地模型集成
+- **AI集成**: 支持多种AI模型提供商
+  - **本地模型**: Ollama集成（支持DeepSeek、Llama等模型）
+  - **外部API**: OpenAI、Claude、通义千问等标准API接口
+  - **灵活切换**: 配置驱动的AI服务提供商切换
 - **前端**: Vue3 + Element Plus + TypeScript
 - **测试框架**: JUnit 5 + jqwik (属性测试)
 - **部署**: Docker + Docker Compose
@@ -188,6 +191,9 @@ npm run build
 
 ```yaml
 rag:
+  # AI服务提供商配置
+  ai-provider: ollama                    # ollama, openai, claude等
+  
   # AI模型配置
   embedding-model: nomic-embed-text      # 嵌入模型
   llm-model: deepseek-r1:1.5b           # 大语言模型
@@ -206,10 +212,18 @@ rag:
   # 向量数据库配置
   vector-database: h2-lucene             # redis 或 h2-lucene
 
-# Ollama配置
+# Ollama配置（本地模型服务）
 ollama:
   base-url: http://localhost:11434       # Ollama服务地址
   timeout: 30s                           # 请求超时时间
+
+# OpenAI配置（外部API服务）
+openai:
+  base-url: https://api.openai.com       # OpenAI API地址
+  api-key: ${OPENAI_API_KEY}             # API密钥（环境变量）
+  default-embedding-model: text-embedding-ada-002
+  default-llm-model: gpt-3.5-turbo
+  timeout: 30s
 
 # Redis配置（如果使用Redis向量存储）
 spring:
@@ -217,6 +231,42 @@ spring:
     host: localhost
     port: 6379
     timeout: 2000ms
+```
+
+**注意**: 系统现在支持多种AI模型提供商：
+- **本地模型**: 使用Ollama部署的本地模型（默认）
+- **外部API**: 支持OpenAI、Claude等外部模型API
+- **配置切换**: 通过`rag.ai-provider`配置项切换不同提供商
+
+### AI服务提供商配置
+
+#### 使用Ollama本地模型（默认）
+```yaml
+rag:
+  ai-provider: ollama
+  embedding-model: nomic-embed-text
+  llm-model: deepseek-r1:1.5b
+
+ollama:
+  base-url: http://localhost:11434
+```
+
+#### 使用OpenAI API
+```yaml
+rag:
+  ai-provider: openai
+  embedding-model: text-embedding-ada-002
+  llm-model: gpt-3.5-turbo
+
+openai:
+  api-key: your-openai-api-key
+  base-url: https://api.openai.com
+```
+
+#### 使用环境变量配置API密钥
+```bash
+export OPENAI_API_KEY=your-openai-api-key
+export OPENAI_ORG_ID=your-organization-id  # 可选
 ```
 
 ### 使用指南
@@ -234,7 +284,7 @@ spring:
 - [x] 核心数据模型定义
 - [x] 文档处理服务（PDF解析、切片、去重）
 - [x] 向量化服务（多种存储后端支持）
-- [x] Ollama AI模型集成
+- [x] 多AI模型提供商支持（Ollama、OpenAI等）
 - [x] 检索和问答引擎
 - [x] 来源追踪和引用系统
 - [x] REST API和WebSocket支持
@@ -245,14 +295,33 @@ spring:
 - [x] 完整的测试套件
 - [x] 部署脚本和文档
 
+### 开发中 🚧
+- [ ] Claude API集成
+- [ ] 通义千问API集成
+- [ ] WORD文档格式支持
+- [ ] 高级检索算法优化
+
+### 计划中 📋
+- [ ] 多语言支持
+- [ ] 知识图谱集成
+- [ ] 企业级权限管理
+- [ ] 分布式部署支持
+
 ### 系统特性 🚀
-- **完全本地化**: 无需外部API，保护数据隐私
+- **多AI提供商支持**: 支持Ollama本地模型和OpenAI等外部API
+- **灵活配置切换**: 通过配置文件轻松切换不同AI服务提供商
+- **完全本地化**: 支持基于Ollama的本地模型部署，保护数据隐私
 - **实时交互**: WebSocket支持的流式回答
 - **多存储后端**: 支持Redis和H2+Lucene
 - **智能切片**: 多种文档切片策略
 - **来源追踪**: 完整的引用信息标注
 - **容器化部署**: Docker一键部署
 - **监控完备**: 性能指标和业务监控
+
+### 待实现功能 🚧
+- **更多AI提供商**: Claude、通义千问、文心一言等API集成
+- **多格式支持**: WORD、PPT等更多文档格式
+- **高级检索**: 混合检索、重排序等算法优化
 
 ## 测试
 
@@ -351,6 +420,20 @@ mvn jacoco:report
 
 ---
 
-**项目状态**: ✅ 生产就绪  
+**项目状态**: ✅ 生产就绪（支持多AI提供商）  
+**AI提供商支持**: ✅ Ollama本地模型 + OpenAI API  
 **最后更新**: 2026年2月  
 **维护状态**: 积极维护
+
+## 版本说明
+
+**当前版本 (v1.1)**: 
+- 完整的本地化RAG系统
+- 多AI模型提供商支持（Ollama + OpenAI）
+- 支持PDF文档处理和智能问答
+- 灵活的配置驱动架构
+
+**下一版本 (v1.2) 计划**:
+- Claude、通义千问等更多AI提供商
+- WORD文档格式支持
+- 检索算法优化
