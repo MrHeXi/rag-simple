@@ -13,7 +13,7 @@ RAG知识库系统是一个完全本地化部署的智能问答系统，支持PD
 - **向量搜索**: Apache Lucene 9.8.0
 - **AI集成**: 支持多种AI模型提供商
   - **本地模型**: Ollama集成（支持DeepSeek、Llama等模型）
-  - **外部API**: OpenAI、Claude、通义千问等标准API接口
+  - **外部API**: OpenAI、通义千问、Claude等标准API接口
   - **灵活切换**: 配置驱动的AI服务提供商切换
 - **前端**: Vue3 + Element Plus + TypeScript
 - **测试框架**: JUnit 5 + jqwik (属性测试)
@@ -192,7 +192,7 @@ npm run build
 ```yaml
 rag:
   # AI服务提供商配置
-  ai-provider: ollama                    # ollama, openai, claude等
+  ai-provider: ollama                    # ollama, openai, qianwen, claude等
   
   # AI模型配置
   embedding-model: nomic-embed-text      # 嵌入模型
@@ -225,6 +225,14 @@ openai:
   default-llm-model: gpt-3.5-turbo
   timeout: 30s
 
+# 通义千问配置（阿里云API服务）
+qianwen:
+  base-url: https://dashscope.aliyuncs.com  # 通义千问API地址
+  api-key: ${QIANWEN_API_KEY}               # API密钥（环境变量）
+  default-embedding-model: text-embedding-v1
+  default-llm-model: qwen-turbo
+  timeout: 30s
+
 # Redis配置（如果使用Redis向量存储）
 spring:
   redis:
@@ -235,7 +243,7 @@ spring:
 
 **注意**: 系统现在支持多种AI模型提供商：
 - **本地模型**: 使用Ollama部署的本地模型（默认）
-- **外部API**: 支持OpenAI、Claude等外部模型API
+- **外部API**: 支持OpenAI、通义千问、Claude等外部模型API
 - **配置切换**: 通过`rag.ai-provider`配置项切换不同提供商
 
 ### AI服务提供商配置
@@ -263,10 +271,25 @@ openai:
   base-url: https://api.openai.com
 ```
 
+#### 使用通义千问API
+```yaml
+rag:
+  ai-provider: qianwen
+  embedding-model: text-embedding-v1
+  llm-model: qwen-turbo
+
+qianwen:
+  api-key: your-qianwen-api-key
+  base-url: https://dashscope.aliyuncs.com
+```
+
 #### 使用环境变量配置API密钥
 ```bash
 export OPENAI_API_KEY=your-openai-api-key
 export OPENAI_ORG_ID=your-organization-id  # 可选
+
+export QIANWEN_API_KEY=your-qianwen-api-key
+export QIANWEN_WORKSPACE_ID=your-workspace-id  # 可选
 ```
 
 ### 使用指南
@@ -284,7 +307,7 @@ export OPENAI_ORG_ID=your-organization-id  # 可选
 - [x] 核心数据模型定义
 - [x] 文档处理服务（PDF解析、切片、去重）
 - [x] 向量化服务（多种存储后端支持）
-- [x] 多AI模型提供商支持（Ollama、OpenAI等）
+- [x] 多AI模型提供商支持（Ollama、OpenAI、通义千问等）
 - [x] 检索和问答引擎
 - [x] 来源追踪和引用系统
 - [x] REST API和WebSocket支持
@@ -297,7 +320,7 @@ export OPENAI_ORG_ID=your-organization-id  # 可选
 
 ### 开发中 🚧
 - [ ] Claude API集成
-- [ ] 通义千问API集成
+- [ ] 文心一言API集成
 - [ ] WORD文档格式支持
 - [ ] 高级检索算法优化
 
@@ -308,7 +331,7 @@ export OPENAI_ORG_ID=your-organization-id  # 可选
 - [ ] 分布式部署支持
 
 ### 系统特性 🚀
-- **多AI提供商支持**: 支持Ollama本地模型和OpenAI等外部API
+- **多AI提供商支持**: 支持Ollama本地模型、OpenAI和通义千问等外部API
 - **灵活配置切换**: 通过配置文件轻松切换不同AI服务提供商
 - **完全本地化**: 支持基于Ollama的本地模型部署，保护数据隐私
 - **实时交互**: WebSocket支持的流式回答
@@ -319,7 +342,7 @@ export OPENAI_ORG_ID=your-organization-id  # 可选
 - **监控完备**: 性能指标和业务监控
 
 ### 待实现功能 🚧
-- **更多AI提供商**: Claude、通义千问、文心一言等API集成
+- **更多AI提供商**: Claude、文心一言等API集成
 - **多格式支持**: WORD、PPT等更多文档格式
 - **高级检索**: 混合检索、重排序等算法优化
 
@@ -421,19 +444,19 @@ mvn jacoco:report
 ---
 
 **项目状态**: ✅ 生产就绪（支持多AI提供商）  
-**AI提供商支持**: ✅ Ollama本地模型 + OpenAI API  
+**AI提供商支持**: ✅ Ollama本地模型 + OpenAI API + 通义千问API  
 **最后更新**: 2026年2月  
 **维护状态**: 积极维护
 
 ## 版本说明
 
-**当前版本 (v1.1)**: 
+**当前版本 (v1.2)**: 
 - 完整的本地化RAG系统
-- 多AI模型提供商支持（Ollama + OpenAI）
+- 多AI模型提供商支持（Ollama + OpenAI + 通义千问）
 - 支持PDF文档处理和智能问答
 - 灵活的配置驱动架构
 
-**下一版本 (v1.2) 计划**:
-- Claude、通义千问等更多AI提供商
+**下一版本 (v1.3) 计划**:
+- Claude、文心一言等更多AI提供商
 - WORD文档格式支持
 - 检索算法优化

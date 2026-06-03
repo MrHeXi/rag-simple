@@ -1,6 +1,7 @@
 package com.rag.knowledgebase.config;
 
 import com.rag.knowledgebase.service.ai.OpenAIConfiguration;
+import com.rag.knowledgebase.service.ai.QianwenConfiguration;
 import io.netty.channel.ChannelOption;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
@@ -28,6 +29,7 @@ public class WebClientConfiguration {
     
     private final OllamaConfiguration ollamaConfig;
     private final OpenAIConfiguration openaiConfig;
+    private final QianwenConfiguration qianwenConfig;
     
     /**
      * Ollama服务的WebClient配置
@@ -83,6 +85,31 @@ public class WebClientConfiguration {
         
         log.info("配置OpenAI WebClient: baseUrl={}, timeout={}", 
                 openaiConfig.getBaseUrl(), openaiConfig.getTimeout());
+        
+        return webClient;
+    }
+    
+    /**
+     * 通义千问服务的WebClient配置
+     */
+    @Bean("qianwenWebClient")
+    public WebClient qianwenWebClient() {
+        HttpClient httpClient = HttpClient.create()
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 
+                        (int) qianwenConfig.getConnectTimeout().toMillis())
+                .doOnConnected(conn -> 
+                        conn.addHandlerLast(new ReadTimeoutHandler(
+                                qianwenConfig.getReadTimeout().toSeconds(), TimeUnit.SECONDS))
+                            .addHandlerLast(new WriteTimeoutHandler(
+                                qianwenConfig.getTimeout().toSeconds(), TimeUnit.SECONDS)));
+        
+        WebClient webClient = WebClient.builder()
+                .baseUrl(qianwenConfig.getBaseUrl())
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .build();
+        
+        log.info("配置通义千问 WebClient: baseUrl={}, timeout={}", 
+                qianwenConfig.getBaseUrl(), qianwenConfig.getTimeout());
         
         return webClient;
     }

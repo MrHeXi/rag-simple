@@ -90,6 +90,7 @@ public class AIServiceFactory {
         // 检查各个提供商的可用性
         providers.put("ollama", isProviderAvailable("ollama"));
         providers.put("openai", isProviderAvailable("openai"));
+        providers.put("qianwen", isProviderAvailable("qianwen"));
         providers.put("claude", isProviderAvailable("claude"));
         
         return providers;
@@ -123,6 +124,9 @@ public class AIServiceFactory {
                 
             case "openai":
                 return getServiceBean("openaiService");
+                
+            case "qianwen":
+                return getServiceBean("qianwenService");
                 
             case "claude":
                 return getServiceBean("claudeService");
